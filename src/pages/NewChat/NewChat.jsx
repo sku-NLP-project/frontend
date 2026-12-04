@@ -3,8 +3,21 @@ import styled from "styled-components";
 import { Link } from 'react-router-dom';
 import { useState } from 'react';
 
-export default function Header() {
+export default function NewChat() {
     const [idea, setIdea] = useState('');
+
+    // 예시 아이디어 선택
+    const handleSuggestionClick = (suggestion) => {
+        setIdea(suggestion);
+    };
+
+    // 기획 시작
+    const handleStart = () => {
+        if (!idea.trim()) return;
+
+        console.log("입력한 아이디어:", idea);
+        // 추후 프로젝트 생성 및 채팅 페이지 이동 로직 추가
+    };
 
     return (
         <OuterContainer>
@@ -30,14 +43,33 @@ export default function Header() {
                             {idea.length} / 2,000자
                         </CharacterLimit>
 
-                        <StartButton>기획 시작</StartButton>
+                        <StartButton
+                            disabled={!idea.trim()}
+                            onClick={handleStart}
+                        >
+                            기획 시작
+                        </StartButton>
                     </InputFooter>
                 </InputContainer>
 
                 <SuggestionContainer>
-                    <SuggestionButton>캠퍼스 중고거래 플랫폼</SuggestionButton>
-                    <SuggestionButton>해커톤 팀 매칭 서비스</SuggestionButton>
-                    <SuggestionButton>스터디 출석 관리 앱</SuggestionButton>
+                    <SuggestionButton
+                        onClick={() => handleSuggestionClick("캠퍼스 중고거래 플랫폼")}
+                    >
+                        캠퍼스 중고거래 플랫폼
+                    </SuggestionButton>
+
+                    <SuggestionButton
+                        onClick={() => handleSuggestionClick("해커톤 팀 매칭 서비스")}
+                    >
+                        해커톤 팀 매칭 서비스
+                    </SuggestionButton>
+
+                    <SuggestionButton
+                        onClick={() => handleSuggestionClick("스터디 출석 관리 앱")}
+                    >
+                        스터디 출석 관리 앱
+                    </SuggestionButton>
                 </SuggestionContainer>
 
                 <ProjectLink to="/projects">
@@ -182,6 +214,20 @@ const StartButton = styled.button`
     font-weight: 500;
     line-height: 150%;
     cursor: pointer;
+
+    &:hover:not(:disabled) {
+        background: #4338CA;
+    }
+
+    &:active:not(:disabled) {
+        background: #3730A3;
+    }
+
+    &:disabled {
+        background: #D1D5DB;
+        color: #9CA3AF;
+        cursor: not-allowed;
+    }
 `;
 
 // 추천 아이디어 버튼 영역

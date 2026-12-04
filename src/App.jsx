@@ -1,8 +1,10 @@
-import Header from './components/Header/Header';
-import MyProjects from './pages/MyProjects/MyProjects';
-import NewChat from './pages/NewChat/NewChat'
-import { Routes, Route } from 'react-router-dom';
 import './App.css';
+import { Routes, Route } from 'react-router-dom';
+
+import Header from './components/Header/Header';
+import NewChat from './pages/NewChat/NewChat';
+import MyProjects from './pages/MyProjects/MyProjects';
+import Chat from './pages/Chat/Chat';
 
 function App() {
   return (
@@ -12,9 +14,10 @@ function App() {
       <Routes>
         <Route path="/" element={<NewChat />} />
         <Route path="/projects" element={<MyProjects />} />
+        <Route path="/project/:id" element={<Chat />} />
       </Routes>
     </>
   );
 }
 
-export default App;     
+export default App;

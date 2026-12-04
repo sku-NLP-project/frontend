@@ -3,6 +3,7 @@ import logo from '../../assets/images/logo.svg';
 import styled from "styled-components";
 import { Link } from 'react-router-dom';
 
+
 export default function Header() {
     return (
         <HeaderContainer>
@@ -18,7 +19,7 @@ export default function Header() {
             </LogoLink>
 
             <UserSection>
-                <UserName href="/projects">내 프로젝트</UserName>
+                <UserName to="/projects">내 프로젝트</UserName>
                 <ProfileImage src="/profile.png" alt="프로필" />
             </UserSection>
         </HeaderContainer>
@@ -89,7 +90,7 @@ const UserSection = styled.div`
     flex-shrink: 0;
 `;
 
-const UserName = styled.a`
+const UserName = styled(Link)`
     margin: 0;
     color: #111827;
     font-family: Inter, sans-serif;

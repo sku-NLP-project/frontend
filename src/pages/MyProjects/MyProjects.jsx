@@ -5,7 +5,7 @@ import plusbtn from "../../assets/images/plusbtn.svg";
 import num1 from "../../assets/images/num1.svg";
 import num2 from "../../assets/images/num2.svg";
 import num3 from "../../assets/images/num3.svg";
-
+import { useNavigate } from 'react-router-dom';
 import { projects } from "../../data/projects";
 
 export default function MyProjects() {
@@ -79,6 +79,8 @@ function DefaultProject({ onNewProject }) {
 
 // 프로젝트 목록
 function ListProject({ projects, onNewProject }) {
+    const navigate = useNavigate();
+
     return (
         <ProjectListContainer>
             {projects.map((project) => (
@@ -116,9 +118,7 @@ function ListProject({ projects, onNewProject }) {
                         </UpdatedAt>
 
                         <ContinueButton
-                            onClick={() => {
-                                window.location.href = `/project/${project.id}`;
-                            }}
+                            onClick={() => navigate(`/project/${project.id}`)}
                         >
                             이어하기
                         </ContinueButton>
@@ -168,7 +168,7 @@ const MyProjectContainer = styled.div`
     display: flex;
     width: 100%;
     min-height: calc(100vh - 56px);
-    padding: 52px clamp(40px, 9vw, 140px);
+    padding: 52px clamp(40px, 9vw, 120px);
     flex-direction: column;
     align-items: center;
     gap: 26px;
