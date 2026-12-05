@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useParams } from 'react-router-dom';
 import aiProfile from '../../assets/images/aiProfile.svg';
 import ReviseModal from '../../components/ReviseModal';
+import { useNavigate } from "react-router-dom";
 
 import { projectDetail as dev01 } from "../../data/projectdetails/dev01";
 import { projectDetail as dev02 } from "../../data/projectdetails/dev02";
@@ -12,6 +13,7 @@ import { projectDetail as dev03 } from "../../data/projectdetails/dev03";
 
 export default function Chat() {
     const { id } = useParams();
+    const navigate = useNavigate();
 
     // 프로젝트 ID에 따라 상세 데이터 선택
     const projectDetails = {
@@ -127,7 +129,9 @@ export default function Chat() {
                         </Step>
                     </ChatHeaderInfo>
 
-                    <DocumentBtn>
+                    <DocumentBtn
+                        onClick={() => navigate(`/project/finalplan/${id}`)}
+                    >
                         최종 기획서 보기
                     </DocumentBtn>
                 </ChatHeader>

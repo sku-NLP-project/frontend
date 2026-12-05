@@ -5,6 +5,7 @@ import Header from './components/Header/Header';
 import NewChat from './pages/NewChat/NewChat';
 import MyProjects from './pages/MyProjects/MyProjects';
 import Chat from './pages/Chat/Chat';
+import FinalPlan from './pages/FinalPlan/FinalPlan';
 
 function App() {
   return (
@@ -15,6 +16,7 @@ function App() {
         <Route path="/" element={<NewChat />} />
         <Route path="/projects" element={<MyProjects />} />
         <Route path="/project/:id" element={<Chat />} />
+        <Route path="/project/finalplan/:id" element={<FinalPlan />} />
       </Routes>
     </>
   );
