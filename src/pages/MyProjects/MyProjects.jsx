@@ -11,8 +11,10 @@ import { projects } from "../../data/projects";
 export default function MyProjects() {
     const hasProjects = projects.length > 0;
 
+    const navigate = useNavigate();
+
     const handleNewProject = () => {
-        window.location.href = "/";
+        navigate("/");
     };
 
     return (
@@ -78,53 +80,94 @@ function DefaultProject({ onNewProject }) {
 }
 
 // 프로젝트 목록
+
 function ListProject({ projects, onNewProject }) {
     const navigate = useNavigate();
 
+    const handleRetryAnalysis = (projectId) => {
+        // 추후 백엔드 재분석 API 연결
+        navigate(`/projects/${projectId}`)
+        console.log("재분석 요청:", projectId);
+    };
+
+
     return (
         <ProjectListContainer>
-            {projects.map((project) => (
-                <ProjectCard key={project.id}>
-                    <ProjectInfo>
-                        <ProjectTitle>{project.title}</ProjectTitle>
-                        <ProjectDescription>
-                            {project.description}
-                        </ProjectDescription>
+            {projects.map((project) => {
+                const isAnalysisFailed = project.status === "분석 실패";
 
-                        <ProjectMeta>
-                            <ProgressInfo>
-                                <span>확정</span>
-                                <strong>{project.progress}</strong>
-                                <span>/ 10</span>
-                            </ProgressInfo>
+                return (
+                    <ProjectCard key={project.id}>
+                        <ProjectInfo>
+                            <ProjectTitle>{project.title}</ProjectTitle>
 
-                            {project.review > 0 && (
-                                <ReviewBadge>
-                                    검토 필요 {project.review}
-                                </ReviewBadge>
+                            <ProjectDescription>
+                                {project.description}
+                            </ProjectDescription>
+
+                            <ProjectMeta>
+                                {isAnalysisFailed ? (
+                                    <>
+                                        <AnalysisFailedText>
+                                            분석 실패
+                                        </AnalysisFailedText>
+
+                                        <InitialAnalysisText>
+                                            초기 분석 응답 없음
+                                        </InitialAnalysisText>
+                                    </>
+                                ) : (
+                                    <>
+                                        <ProgressInfo>
+                                            <span>확정</span>
+                                            <strong>{project.progress}</strong>
+                                            <span>/ 10</span>
+                                        </ProgressInfo>
+
+                                        {project.review > 0 && (
+                                            <ReviewBadge>
+                                                검토 필요 {project.review}
+                                            </ReviewBadge>
+                                        )}
+                                    </>
+                                )}
+                            </ProjectMeta>
+                        </ProjectInfo>
+
+                        {isAnalysisFailed ? (
+                            <ProgressBarPlaceholder />
+                        ) : (
+                            <ProgressBar>
+                                <ProgressFill
+                                    $progress={project.progress}
+                                />
+                            </ProgressBar>
+                        )}
+
+                        <ProjectActions>
+                            <UpdatedAt>
+                                최근 수정 · {getRelativeTime(project.updatedAt)}
+                            </UpdatedAt>
+
+                            {isAnalysisFailed ? (
+                                <RetryButton
+                                    onClick={() => handleRetryAnalysis(project.id)}
+                                >
+                                    다시 분석
+                                </RetryButton>
+                            ) : (
+                                <ContinueButton
+                                    onClick={() =>
+                                        navigate(`/projects/${project.id}`)
+                                    }
+                                >
+                                    이어하기
+                                </ContinueButton>
                             )}
-                        </ProjectMeta>
-                    </ProjectInfo>
-
-                    <ProgressBar>
-                        <ProgressFill
-                            $progress={project.progress}
-                        />
-                    </ProgressBar>
-
-                    <ProjectActions>
-                        <UpdatedAt>
-                            최근 수정 · {getRelativeTime(project.updatedAt)}
-                        </UpdatedAt>
-
-                        <ContinueButton
-                            onClick={() => navigate(`/project/${project.id}`)}
-                        >
-                            이어하기
-                        </ContinueButton>
-                    </ProjectActions>
-                </ProjectCard>
-            ))}
+                        </ProjectActions>
+                    </ProjectCard>
+                );
+            })}
 
             <AddProjectCard onClick={onNewProject}>
                 <span>+</span>
@@ -132,7 +175,9 @@ function ListProject({ projects, onNewProject }) {
             </AddProjectCard>
         </ProjectListContainer>
     );
+
 }
+
 
 // 최근 수정 시간 계산
 function getRelativeTime(dateString) {
@@ -448,24 +493,21 @@ const ReviewBadge = styled.span`
 
 // 진행바 전체
 const ProgressBar = styled.div`
-    display: flex;
     width: 100%;
-    height: 3px;
-    align-self: stretch;
-    border-radius: 1.5px;
+    height: 6px;
     background: #E5E7EB;
+    border-radius: 999px;
     overflow: hidden;
 `;
 
 // 진행바 채워지는 부분
 const ProgressFill = styled.div`
-    width: ${({ $progress }) => `${($progress / 10) * 100}%`};
+    width: ${({ $progress }) => `${$progress * 10}%`};
     height: 100%;
-    border-radius: 1.5px;
     background: #4F46E5;
+    border-radius: 999px;
     transition: width 0.3s ease;
 `;
-
 // 프로젝트 액션 영역
 const ProjectActions = styled.div`
     display: flex;
@@ -537,4 +579,61 @@ const AddProjectCard = styled.button`
         border-color: #4F46E5;
         color: #4F46E5;
     }
+`;
+
+
+const AnalysisFailedInfo = styled.div`
+    display: flex;
+    align-items: center;
+    gap: 10px;
+
+    span {
+        color: #9CA3AF;
+        font-size: 13px;
+    }
+`;
+
+
+const RetryButton = styled.button`
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 16px;
+    border: 1px solid #4F46E5;
+    border-radius: 8px;
+    background: #FFFFFF;
+    color: #4F46E5;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover {
+        background: #EEF2FF;
+    }
+`;
+
+const AnalysisFailedText = styled.span`
+    color: #DC2626;
+    font-family: "Noto Sans KR";
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 500;
+    line-height: 150%;
+`;
+
+const InitialAnalysisText = styled.span`
+    color: #9CA3AF;
+    font-family: "Noto Sans KR";
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 150%;
+`;
+
+// 분석 실패 시 진행률 바는 숨기되,
+// 기존 진행률 바가 차지하던 공간은 유지
+const ProgressBarPlaceholder = styled.div`
+    width: 100%;
+    height: 6px;
 `;

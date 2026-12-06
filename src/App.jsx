@@ -15,8 +15,8 @@ function App() {
       <Routes>
         <Route path="/" element={<NewChat />} />
         <Route path="/projects" element={<MyProjects />} />
-        <Route path="/project/:id" element={<Chat />} />
-        <Route path="/project/finalplan/:id" element={<FinalPlan />} />
+        <Route path="/projects/:id" element={<Chat />} />
+        <Route path="/projects/finalplan/:id" element={<FinalPlan />} />
       </Routes>
     </>
   );

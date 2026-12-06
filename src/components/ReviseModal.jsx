@@ -2,20 +2,56 @@
 import { useEffect, useState } from "react";
 import styled from "styled-components";
 
+// 문자열 또는 { content, reason } 형태의 값을 화면/입력용 문자열로 변환
+// (schemas_v4: content 는 string, aiSuggestion 은 { content, reason? })
+// 기존 { key: value } 객체 더미도 깨지지 않도록 "key: value" 줄로 변환
+const toText = (value) => {
+    if (!value) return "";
+
+    if (typeof value === "string") return value;
+
+    if (typeof value.content === "string") return value.content;
+
+    return Object.entries(value)
+        .map(([key, val]) => {
+            const formatted =
+                typeof val === "string" ? val : JSON.stringify(val, null, 2);
+
+            return `${key}: ${formatted}`;
+        })
+        .join("\n");
+};
+
+// textarea 초기값 생성
+// 우선순위: 저장된 수정 내용(draftContent) → 확정 내용(content) → AI 제안
+const getInitialContent = (stage, aiSuggestion) =>
+    toText(stage?.draftContent) ||
+    toText(stage?.content) ||
+    toText(aiSuggestion);
+
 export default function ReviseModal({
     stage,
     aiSuggestion,
     onClose,
     onSave,
 }) {
-    // 기존 단계 내용으로 textarea 초기화
-    const initialContent =
-        typeof stage?.content === "string"
-            ? stage.content
-            : JSON.stringify(stage?.content ?? {}, null, 2);
+    const initialContent = getInitialContent(stage, aiSuggestion);
+
+    // AI 제안 원문 / 제안 이유
+    const suggestionText = toText(aiSuggestion);
+    const suggestionReason =
+        aiSuggestion && typeof aiSuggestion === "object"
+            ? aiSuggestion.reason
+            : null;
 
     const [content, setContent] = useState(initialContent);
     const [error, setError] = useState("");
+
+    // 수정 대상 단계가 변경되면 입력 내용 초기화
+    useEffect(() => {
+        setContent(initialContent);
+        setError("");
+    }, [stage?.id, initialContent]);
 
     // ESC 키로 모달 닫기
     useEffect(() => {
@@ -32,24 +68,16 @@ export default function ReviseModal({
         };
     }, [onClose]);
 
-    // 저장 처리
+    // 저장 처리 (content 는 항상 문자열)
     const handleSave = (status) => {
-        let updatedContent = content;
+        const trimmed = content.trim();
 
-        // 기존 content가 객체였다면 JSON 형태로 변환
-        if (
-            stage?.content !== null &&
-            typeof stage?.content === "object"
-        ) {
-            try {
-                updatedContent = JSON.parse(content);
-            } catch {
-                setError("올바른 JSON 형식으로 입력해 주세요.");
-                return;
-            }
+        if (!trimmed) {
+            setError("내용을 입력해 주세요.");
+            return;
         }
 
-        onSave(updatedContent, status);
+        onSave(trimmed, status);
     };
 
     return (
@@ -72,7 +100,6 @@ export default function ReviseModal({
 
                 {/* 수정 입력 영역 */}
                 <ContentSection>
-
                     <ContentTextarea
                         value={content}
                         onChange={(event) => {
@@ -90,28 +117,42 @@ export default function ReviseModal({
                     <SuggestionTitle>AI 제안 원문</SuggestionTitle>
 
                     <SuggestionContent>
-                        {aiSuggestion || "AI 제안 원문이 없습니다."}
+                        {suggestionText || "AI 제안 원문이 없습니다."}
                     </SuggestionContent>
+
+                    {suggestionReason && (
+                        <SuggestionReason>
+                            제안 이유: {suggestionReason}
+                        </SuggestionReason>
+                    )}
                 </SuggestionSection>
 
                 {/* 저장 안내 */}
                 <Notice>
-                    저장하면 관련 항목
-                    <strong>{stage?.title ?? "관련 단계"}</strong>
-                    을 AI가 다시 검토합니다.
+                    저장하면 검토 필요 상태로 유지되며,
+                    저장 후 확정하면 해당 항목이 확정됩니다.
                 </Notice>
 
                 {/* 버튼 영역 */}
                 <ButtonGroup>
-                    <CancelButton onClick={onClose}>
+                    <CancelButton
+                        type="button"
+                        onClick={onClose}
+                    >
                         취소
                     </CancelButton>
 
-                    <SaveButton onClick={() => handleSave("NEEDS_REVIEW")}>
+                    <SaveButton
+                        type="button"
+                        onClick={() => handleSave("NEEDS_REVIEW")}
+                    >
                         저장
                     </SaveButton>
 
-                    <ConfirmButton onClick={() => handleSave("CONFIRMED")}>
+                    <ConfirmButton
+                        type="button"
+                        onClick={() => handleSave("CONFIRMED")}
+                    >
                         저장 후 확정
                     </ConfirmButton>
                 </ButtonGroup>
@@ -119,6 +160,23 @@ export default function ReviseModal({
         </Overlay>
     );
 }
+
+/* ─────────────────────────────────────────────
+   아래 styled-components(Overlay ~ ConfirmButton)는 기존 그대로 두고,
+   이 정의 하나만 SuggestionContent 아래에 추가하세요.
+   ───────────────────────────────────────────── */
+
+const SuggestionReason = styled.p`
+    margin: 0;
+    align-self: stretch;
+    color: #9CA3AF;
+    font-family: "Noto Sans KR", sans-serif;
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 150%;
+`;
+
 
 // 모달 배경
 const Overlay = styled.div`

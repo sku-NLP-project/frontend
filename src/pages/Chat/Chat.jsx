@@ -1,67 +1,127 @@
-
 import styled from "styled-components";
 import { useState, useEffect } from "react";
-import { useParams } from 'react-router-dom';
-import aiProfile from '../../assets/images/aiProfile.svg';
-import ReviseModal from '../../components/ReviseModal';
-import { useNavigate } from "react-router-dom";
+import { useParams, useNavigate } from "react-router-dom";
+import aiProfile from "../../assets/images/aiProfile.svg";
+import ReviseModal from "../../components/ReviseModal";
 
 import { projectDetail as dev01 } from "../../data/projectdetails/dev01";
 import { projectDetail as dev02 } from "../../data/projectdetails/dev02";
 import { projectDetail as dev03 } from "../../data/projectdetails/dev03";
+import { projectDetail as dev04 } from "../../data/projectdetails/dev04";
+import { projectDetail as dev05 } from "../../data/projectdetails/dev05";
+import { projectDetail as dev06 } from "../../data/projectdetails/dev06";
 
+const projectDetails = {
+    "1": dev01,
+    "2": dev02,
+    "3": dev03,
+    "4": dev04,
+    "5": dev05,
+    "6": dev06,
+};
+
+// 현재 AI가 묻고 있는 단계의 id (카드 클릭과 무관)
+const getCurrentStageId = (detail) =>
+    detail.stages.find((stage) => stage.category === detail.currentStage)?.id ??
+    detail.stages[0]?.id;
+
+// AI 제안 정규화
+// schemas_v4 기준: { content: string, reason?: string }
+// (문자열로 들어온 기존 데이터도 { content } 로 변환)
+const normalizeSuggestion = (raw) => {
+    if (!raw) return null;
+    if (typeof raw === "string") return { content: raw };
+    return raw;
+};
+
+// 항목의 AI 제안 읽기
+const getSuggestion = (stage) => normalizeSuggestion(stage?.aiSuggestion);
+
+// Critic 이슈 유형 → 뱃지 (schemas_v4: critic.issues[].type)
+const ISSUE_TYPE_INFO = {
+    CONTRADICTION: { label: "모순", bg: "#FEF3C7", color: "#92400E;" },
+    MISSING: { label: "누락", bg: "#FEF3C7", color: "#92400E;" },
+    UNCLEAR: { label: "불명확", bg: "#F3F4F6", color: "#374151" },
+    MISALIGNED: { label: "불일치", bg: "#FFEDD5", color: "#9A3412" },
+    RISK: { label: "위험", bg: "#FCE7F3", color: "#9D174D" },
+};
+
+// 기존 더미 데이터(한글 type) 호환
+const LEGACY_ISSUE_TYPE = {
+    모순: "CONTRADICTION",
+    누락: "MISSING",
+};
+
+const getIssueTypeInfo = (type) =>
+    ISSUE_TYPE_INFO[LEGACY_ISSUE_TYPE[type] ?? type] ?? null;
+
+const formatContent = (content) => {
+    if (!content) return "";
+
+    if (typeof content === "string") {
+        return content;
+    }
+
+    return Object.entries(content)
+        .map(([key, value]) => {
+            const formattedValue =
+                typeof value === "string"
+                    ? value
+                    : JSON.stringify(value, null, 2);
+
+            return `${key}: ${formattedValue}`;
+        })
+        .join("\n");
+};
 
 export default function Chat() {
     const { id } = useParams();
     const navigate = useNavigate();
 
     // 프로젝트 ID에 따라 상세 데이터 선택
-    const projectDetails = {
-        "1": dev01,
-        "2": dev02,
-        "3": dev03,
-    };
-
     const projectDetail = projectDetails[id] ?? dev01;
 
     // 메시지 입력 상태
     const [message, setMessage] = useState("");
 
-    // 단계 데이터 상태
-    const [stages, setStages] = useState(projectDetail.stages);
-
-    // 선택된 단계 ID
-    const [selectedStageId, setSelectedStageId] = useState(
-        projectDetail.stages.find(
-            (stage) => stage.category === projectDetail.currentStage
-        )?.id ?? projectDetail.stages[0]?.id
+    // 대화 내역: 프로젝트당 하나, 단계와 무관
+    const [messages, setMessages] = useState(
+        projectDetail.conversationHistory ?? []
     );
 
+    // 기획서 항목 상태
+    const [stages, setStages] = useState(projectDetail.stages);
+
+    // 우측 카드에서 펼쳐 본 항목 (채팅과 무관, 펼침/모달 용도)
+    const [selectedStageId, setSelectedStageId] = useState(
+        getCurrentStageId(projectDetail)
+    );
+
+    const [isReviseModalOpen, setIsReviseModalOpen] = useState(false);
+
+    // 보류를 누른 AI 제안 메시지 id (채팅 카드에서 '보류됨'으로 표시)
+    const [heldMsgIds, setHeldMsgIds] = useState([]);
+
+    const [isCompleteMessageVisible, setIsCompleteMessageVisible] = useState(true);
 
     // 프로젝트 ID가 변경되면 해당 프로젝트 데이터로 초기화
     useEffect(() => {
+        setMessages(projectDetail.conversationHistory ?? []);
         setStages(projectDetail.stages);
-
-        setSelectedStageId(
-            projectDetail.stages.find(
-                (stage) => stage.category === projectDetail.currentStage
-            )?.id ?? projectDetail.stages[0]?.id
-        );
-
+        setSelectedStageId(getCurrentStageId(projectDetail));
+        setMessage("");
+        setIsReviseModalOpen(false);
+        setHeldMsgIds([]);
+        setIsCompleteMessageVisible(true);
     }, [id]);
 
-    console.log("현재 프로젝트 ID:", id);
-
-    // 현재 선택된 단계
-    const selectedStage = stages.find(
-        (stage) => stage.id === selectedStageId
+    // 헤더에 표시할 "현재 단계": AI가 질문 중인 단계
+    const currentStage = stages.find(
+        (stage) => stage.category === projectDetail.currentStage
     );
 
-    // 대화 내역
-    const messages =
-        projectDetail.conversationHistory ??
-        selectedStage?.messages ??
-        [];
+    // 카드에서 선택된 항목 (모달 대상)
+    const selectedStage = stages.find((stage) => stage.id === selectedStageId);
 
     // 단계별 진행 현황
     const confirmedCount = stages.filter(
@@ -81,42 +141,273 @@ export default function Chat() {
         ? (confirmedCount / stages.length) * 100
         : 0;
 
-    // 단계 상태 변경
-    const updateStageStatus = (stageId, status) => {
+    // 확정: AI 제안 내용을 확정된 내용으로 옮기고 제안 영역은 비움
+    const handleConfirm = (stageId) => {
         setStages((prevStages) =>
-            prevStages.map((stage) =>
-                stage.id === stageId
-                    ? { ...stage, status }
-                    : stage
-            )
-        );
+            prevStages.map((stage) => {
+                if (stage.id !== stageId) return stage;
 
+                const suggestion = getSuggestion(stage);
+                if (!suggestion && !stage.draftContent) return stage;
+
+                return {
+                    ...stage,
+                    content: stage.draftContent ?? suggestion?.content,
+                    draftContent: null,
+                    aiSuggestion: null,
+                    status: "CONFIRMED",
+                };
+            })
+        );
     };
 
-    const [isReviseModalOpen, setIsReviseModalOpen] = useState(false);
 
-    // 수정 버튼 클릭
-    const handleEdit = () => {
+    // 보류(우측 패널): 상태는 '검토 필요' 그대로 두고 카드만 접음
+    const handleHold = () => {
+        setSelectedStageId(null);
+    };
+
+    // 수정: 선택한 항목으로 모달 열기
+    const handleEdit = (stageId) => {
+        setSelectedStageId(stageId);
         setIsReviseModalOpen(true);
     };
 
     // 모달에서 저장
     const handleModalSave = (updatedContent, status) => {
         setStages((prevStages) =>
-            prevStages.map((stage) =>
-                stage.id === selectedStageId
-                    ? {
+            prevStages.map((stage) => {
+                if (stage.id !== selectedStageId) return stage;
+
+                if (status === "CONFIRMED") {
+                    return {
                         ...stage,
                         content: updatedContent,
-                        status: status,
-                    }
-                    : stage
-            )
+                        draftContent: null,
+                        aiSuggestion: null,
+                        status: "CONFIRMED",
+                    };
+                }
+
+                return {
+                    ...stage,
+                    draftContent: updatedContent,
+                    status: "NEEDS_REVIEW",
+                };
+            })
         );
 
         setIsReviseModalOpen(false);
     };
 
+    // 메시지 전송
+    const handleSend = () => {
+        const text = message.trim();
+        if (!text) return;
+
+        setMessages((prev) => [
+            ...prev,
+            { id: Date.now(), role: "user", content: text },
+        ]);
+        setMessage("");
+
+        // TODO: API 호출
+        // 응답이 오면
+        //   1) setMessages(prev => [...prev, AI 메시지])
+        //   2) setStages(서버가 내려준 기획서 상태)  ← AI 응답 완료 시 갱신
+    };
+
+    // Enter 전송, Shift+Enter 줄바꿈 (한글 입력 조합 중에는 무시)
+    const handleKeyDown = (e) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            handleSend();
+        }
+    };
+
+    const retryAI = () => {
+        // 재시도 api 호출
+        console.log("AI 응답 재시도");
+    };
+
+    // AI 제안 메시지 카드 (interviewer.suggestions[] / planner.drafts[])
+    const renderSuggestionMessage = (msg) => {
+        const stage = stages.find((s) => s.category === msg.stageCategory);
+        const suggestion = normalizeSuggestion(msg.content);
+
+        const isConfirmed = stage?.status === "CONFIRMED";
+        const isHeld = heldMsgIds.includes(msg.id);
+        const canAct =
+            !!stage && !isConfirmed && !isHeld &&
+            (!!stage.aiSuggestion || !!stage.draftContent);
+
+        return (
+            <AIMessageWrapper>
+
+                <SuggestionCard>
+                    <SuggestionCardTitle>
+                        AI 제안 · {stage?.title ?? "기획 항목"}
+                    </SuggestionCardTitle>
+
+                    <SuggestionCardContent>
+                        {suggestion?.content ?? formatContent(msg.content)}
+                    </SuggestionCardContent>
+
+                    {isConfirmed ? (
+                        <SuggestionNotice>
+                            확정되어 기획서에 반영되었습니다.
+                        </SuggestionNotice>
+                    ) : (
+                        <>
+                            <SuggestionNotice>
+                                확정 전까지 기획서에는 '검토 필요'로 표시됩니다.
+                            </SuggestionNotice>
+
+                            {isHeld && (
+                                <SuggestionNotice>
+                                    보류됨 · 검토 필요 유지
+                                </SuggestionNotice>
+                            )}
+
+                            {canAct && (
+                                <ActionButtons>
+                                    <ConfirmButton
+                                        type="button"
+                                        onClick={() => handleConfirm(stage.id)}
+                                    >
+                                        확정
+                                    </ConfirmButton>
+
+                                    <EditButton
+                                        type="button"
+                                        onClick={() => handleEdit(stage.id)}
+                                    >
+                                        수정
+                                    </EditButton>
+
+                                    <HoldButton
+                                        type="button"
+                                        onClick={() =>
+                                            setHeldMsgIds((prev) => [...prev, msg.id])
+                                        }
+                                    >
+                                        보류
+                                    </HoldButton>
+                                </ActionButtons>
+                            )}
+                        </>
+                    )}
+                </SuggestionCard>
+            </AIMessageWrapper>
+        );
+    };
+
+    // Critic 검토 메시지 카드 (critic.message / critic.issues[])
+    const renderCriticMessage = (msg) => {
+        const review = msg.content ?? {};
+
+        return (
+            <AIMessageWrapper>
+
+                <CriticReviewCard>
+                    <CriticReviewTitle>
+                        {review.title ?? "AI 검토 · Critic"}
+                    </CriticReviewTitle>
+
+                    {(review.message ?? review.summary) && (
+                        <CriticReviewSummary>
+                            {review.message ?? review.summary}
+                        </CriticReviewSummary>
+                    )}
+
+                    {review.issues?.map((issue, index) => {
+                        const typeInfo = getIssueTypeInfo(issue.type);
+
+                        // 관련 항목 이름: categories[] → 항목 title
+                        const stageTitles = issue.categories?.length
+                            ? issue.categories
+                                .map(
+                                    (category) =>
+                                        stages.find((s) => s.category === category)
+                                            ?.title ?? category
+                                )
+                                .join(", ")
+                            : issue.stageTitle;
+
+                        return (
+                            <CriticIssue key={issue.id ?? `${msg.id}-${index}`}>
+                                {stageTitles && (
+                                    <CriticIssueStage>{stageTitles}</CriticIssueStage>
+                                )}
+
+                                <CriticIssueBody>
+                                    {typeInfo && (
+                                        <CriticBadge
+                                            $bg={typeInfo.bg}
+                                            $color={typeInfo.color}
+                                        >
+                                            {typeInfo.label}
+                                        </CriticBadge>
+                                    )}
+
+                                    <CriticIssueDescription>
+                                        {issue.description}
+                                    </CriticIssueDescription>
+                                </CriticIssueBody>
+
+                                <CriticIssueButton
+                                    type="button"
+                                    onClick={() =>
+                                        setMessage(
+                                            issue.question ?? issue.relatedQuestion ?? ""
+                                        )
+                                    }
+                                >
+                                    이 문제부터 다루기
+                                </CriticIssueButton>
+                            </CriticIssue>
+                        );
+                    })}
+                </CriticReviewCard>
+            </AIMessageWrapper>
+        );
+    };
+    // 모든 기획 항목 확정 완료 메시지
+    const renderCompleteMessage = (msg) => {
+        const [title, ...descriptionLines] = String(msg.content ?? "").split("\n");
+
+        return (
+            <AIMessageWrapper>
+
+                <CompleteCard>
+                    <CompleteTitleArea>
+                        <CompleteCheckBadge>✓</CompleteCheckBadge>
+                        <CompleteTitle>{title}</CompleteTitle>
+                    </CompleteTitleArea>
+
+                    <CompleteDescription>
+                        {descriptionLines.join("\n")}
+                    </CompleteDescription>
+
+                    <CompleteButtonArea>
+                        <CreatePlanButton
+                            type="button"
+                            onClick={() => navigate(`/projects/finalplan/${id}`)}
+                        >
+                            최종 기획서 생성
+                        </CreatePlanButton>
+
+                        <ContinueRefiningButton
+                            type="button"
+                            onClick={() => setIsCompleteMessageVisible(false)}
+                        >
+                            계속 다듬기
+                        </ContinueRefiningButton>
+                    </CompleteButtonArea>
+                </CompleteCard>
+            </AIMessageWrapper>
+        );
+    };
 
     return (
         <OuterContainer>
@@ -125,12 +416,15 @@ export default function Chat() {
                     <ChatHeaderInfo>
                         <Title>{projectDetail.title}</Title>
                         <Step>
-                            현재 단계 · {selectedStage?.title ?? "아이디어 분석"}
+                            현재 단계 ·{" "}
+                            {currentStage?.title ??
+                                projectDetail.currentStageTitle ??
+                                "아이디어 분석"}
                         </Step>
                     </ChatHeaderInfo>
 
                     <DocumentBtn
-                        onClick={() => navigate(`/project/finalplan/${id}`)}
+                        onClick={() => navigate(`/projects/finalplan/${id}`)}
                     >
                         최종 기획서 보기
                     </DocumentBtn>
@@ -145,20 +439,50 @@ export default function Chat() {
                         >
                             {msg.type === "error" ? (
                                 <ErrorBubble>
-                                    <ErrorTitle>AI 응답 오류</ErrorTitle>
-                                    <MessageText>{msg.content}</MessageText>
+                                    <ErrorTitle>
+                                        {msg.title || "AI 응답 오류"}
+                                    </ErrorTitle>
+
+                                    <MessageText>
+                                        {typeof msg.content === "string"
+                                            ? msg.content
+                                            : formatContent(msg.content)}
+                                    </MessageText>
+
+                                    <RetryButton onClick={retryAI}>
+                                        다시 시도
+                                    </RetryButton>
                                 </ErrorBubble>
+
+                            ) : msg.type === "suggestion" ? (
+                                renderSuggestionMessage(msg)
+
+                            ) : msg.type === "critic_review" ? (
+                                renderCriticMessage(msg)
+
+                            ) : msg.type === "complete" ? (
+                                isCompleteMessageVisible && renderCompleteMessage(msg)
+
                             ) : msg.role === "assistant" ? (
                                 <AIMessageWrapper>
                                     <AIProfileImage src={aiProfile} alt="AI 프로필" />
 
                                     <MessageBubble $isUser={false}>
-                                        <MessageText>{msg.content}</MessageText>
+                                        <MessageText>
+                                            {typeof msg.content === "string"
+                                                ? msg.content
+                                                : formatContent(msg.content)}
+                                        </MessageText>
                                     </MessageBubble>
                                 </AIMessageWrapper>
+
                             ) : (
                                 <MessageBubble $isUser={true}>
-                                    <MessageText>{msg.content}</MessageText>
+                                    <MessageText>
+                                        {typeof msg.content === "string"
+                                            ? msg.content
+                                            : formatContent(msg.content)}
+                                    </MessageText>
                                 </MessageBubble>
                             )}
                         </MessageRow>
@@ -170,10 +494,17 @@ export default function Chat() {
                     <IdeaInput
                         value={message}
                         onChange={(e) => setMessage(e.target.value)}
+                        onKeyDown={handleKeyDown}
                         placeholder="답변을 입력하세요 (Shift+Enter 줄바꿈)"
                     />
 
-                    <SendBtn>전송</SendBtn>
+                    <SendBtn
+                        type="button"
+                        onClick={handleSend}
+                        disabled={!message.trim()}
+                    >
+                        전송
+                    </SendBtn>
                 </InputContainer>
             </ChatContainer>
 
@@ -204,20 +535,18 @@ export default function Chat() {
                     <ProgressBar>
                         <ProgressFill style={{ width: `${progressPercent}%` }} />
                     </ProgressBar>
-
                 </ProgressHeader>
 
                 <ProgressBody>
-                    {stages.map((stage, index) => {
+                    {stages.map((stage) => {
                         const isSelected = selectedStageId === stage.id;
+                        const suggestion = getSuggestion(stage);
 
                         return (
                             <StageCard
                                 key={stage.id}
                                 $selected={isSelected}
-                                onClick={() => {
-                                    setSelectedStageId(stage.id);
-                                }}
+                                onClick={() => setSelectedStageId(stage.id)}
                             >
                                 <StageCardHeader>
                                     <StageTitleArea>
@@ -235,83 +564,61 @@ export default function Chat() {
 
                                 <StageContent>
                                     {stage.content
-                                        ? typeof stage.content === "string"
-                                            ? stage.content
-                                            : Object.entries(stage.content).map(([key, value]) => (
-                                                <StageContentItem key={key}>
-                                                    <span>
-                                                        {typeof value === "string"
-                                                            ? value
-                                                            : JSON.stringify(value)}
-                                                    </span>
-                                                </StageContentItem>
-                                            ))
-                                        : "아직 작성되지 않았습니다."}
+                                        ? formatContent(stage.content)
+                                        : stage.draftContent
+                                            ? formatContent(stage.draftContent)
+                                            : suggestion
+                                                ? suggestion.content
+                                                : "아직 작성되지 않았습니다."}
                                 </StageContent>
 
                                 {isSelected && stage.status !== "CONFIRMED" && (
                                     <StageDetail onClick={(e) => e.stopPropagation()}>
+                                        <DetailTitle>AI 제안</DetailTitle>
 
+                                        {suggestion ? (
+                                            <SuggestionBox>
+                                                <SuggestionContent>
+                                                    {suggestion.content}
+                                                </SuggestionContent>
 
-                                        <DetailTitle>AI 제안 및 검토</DetailTitle>
-
-                                        {(() => {
-                                            const suggestions =
-                                                stage.messages?.flatMap(
-                                                    (msg) => msg.suggestions ?? []
-                                                ) ?? [];
-
-                                            return suggestions.length > 0 ? (
-                                                suggestions.map((suggestion, i) => (
-                                                    <SuggestionBox key={i}>
-                                                        <SuggestionContent>
-                                                            {suggestion.content}
-                                                        </SuggestionContent>
-
-                                                        {suggestion.reason && (
-                                                            <SuggestionReason>
-                                                                제안 이유: {suggestion.reason}
-                                                            </SuggestionReason>
-                                                        )}
-                                                    </SuggestionBox>
-                                                ))
-                                            ) : (
-                                                <SuggestionBox>
-                                                    <SuggestionContent>
-                                                        {stage.content
-                                                            ? "현재 작성된 내용을 확인하고 필요한 부분을 보완해 보세요."
-                                                            : "아직 작성된 내용이 없습니다. AI와 대화를 진행하면 제안이 표시됩니다."}
-                                                    </SuggestionContent>
-                                                </SuggestionBox>
-                                            );
-                                        })()}
+                                                {suggestion.reason && (
+                                                    <SuggestionReason>
+                                                        제안 이유: {suggestion.reason}
+                                                    </SuggestionReason>
+                                                )}
+                                            </SuggestionBox>
+                                        ) : (
+                                            <SuggestionBox>
+                                                <SuggestionContent>
+                                                    {stage.content
+                                                        ? "현재 작성된 내용을 확인하고 필요한 부분을 보완해 보세요."
+                                                        : "아직 작성된 내용이 없습니다. AI와 대화를 진행하면 제안이 표시됩니다."}
+                                                </SuggestionContent>
+                                            </SuggestionBox>
+                                        )}
 
                                         {stage.status === "NEEDS_REVIEW" && (
                                             <ActionButtons>
-                                                <ConfirmButton
-                                                    type="button"
-                                                    onClick={() =>
-                                                        updateStageStatus(stage.id, "CONFIRMED")
-                                                    }
-                                                >
-                                                    확정
-                                                </ConfirmButton>
+                                                {(suggestion || stage.draftContent) && (
+                                                    <ConfirmButton
+                                                        type="button"
+                                                        onClick={() => handleConfirm(stage.id)}
+                                                    >
+                                                        확정
+                                                    </ConfirmButton>
+                                                )}
 
                                                 <EditButton
                                                     type="button"
-                                                    onClick={() => {
-                                                        setSelectedStageId(stage.id);
-                                                        setIsReviseModalOpen(true);
-                                                    }}
+                                                    onClick={() => handleEdit(stage.id)}
                                                 >
                                                     수정
                                                 </EditButton>
 
                                                 <HoldButton
                                                     type="button"
-                                                    onClick={() =>
-                                                        updateStageStatus(stage.id, "NEEDS_REVIEW")
-                                                    }
+                                                    onClick={handleHold}
                                                 >
                                                     보류
                                                 </HoldButton>
@@ -324,6 +631,7 @@ export default function Chat() {
                     })}
                 </ProgressBody>
             </ProgressContainer>
+
             {isReviseModalOpen && selectedStage && (
                 <ReviseModal
                     stage={selectedStage}
@@ -502,26 +810,50 @@ const MessageText = styled.p`
 const ErrorBubble = styled.div`
     display: flex;
     max-width: 75%;
-    padding: 13px 16px;
+    padding: 16px;
     flex-direction: column;
-    gap: 6px;
-    border: 1px solid #FECACA;
+    gap: 10px;
+    align-items: flex-start;
     border-radius: 12px;
+    border: 1px solid #FECACA;
     background: #FEF2F2;
 
     ${MessageText} {
-        color: #B91C1C;
+        color: #7F1D1D;
+        font-family: "Noto Sans KR";
+        font-size: 13px;
+        font-style: normal;
+        font-weight: 400;
+        line-height: 150%; /* 19.5px */
+        align-self: stretch;
     }
 `;
 
 const ErrorTitle = styled.span`
-    color: #DC2626;
-    font-family: "Noto Sans KR", sans-serif;
-    font-size: 12px;
+    color: #991B1B;
+    font-family: "Noto Sans KR";
+    font-size: 14px;
+    font-style: normal;
     font-weight: 700;
+    line-height: 150%; /* 21px */
 `;
 
-
+const RetryButton = styled.button`
+    display: flex;
+    padding: 8px 16px;
+    justify-content: center;
+    align-items: center;
+    border: none;
+    border-radius: 8px;
+    background: #4F46E5;
+    color: #FFF;
+    font-family: "Noto Sans KR";
+    font-size: 14px;
+    font-style: normal;
+    font-weight: 500;
+    line-height: 150%; /* 21px */
+    cursor: pointer;
+`;
 
 const InputContainer = styled.div`
     display: flex;
@@ -540,7 +872,6 @@ const IdeaInput = styled.textarea`
     display: flex;
     flex: 1 0 0;
     min-width: 0;
-    // height: 36px;
     min-height: 38px;
     padding: 6px 12px;
     align-items: flex-start;
@@ -567,6 +898,7 @@ const IdeaInput = styled.textarea`
         border-color: #818CF8;
     }
 `;
+
 const SendBtn = styled.button`
     display: flex;
     flex-shrink: 0;
@@ -641,7 +973,6 @@ const ProgressHeader = styled.div`
     gap: 16px;
 `;
 
-
 const ProgressTitleArea = styled.div`
     display: flex;
     width: 100%;
@@ -649,6 +980,7 @@ const ProgressTitleArea = styled.div`
     justify-content: space-between;
     gap: 8px;
 `;
+
 const ProgressTitle = styled.p`
     margin: 0;
     color: #111827;
@@ -669,13 +1001,13 @@ const ProgressSubtitle = styled.p`
     line-height: 150%;
     white-space: nowrap;
 `;
+
 const ProgressStep = styled.div`
     display: flex;
     align-items: flex-start;
     gap: 12px;
     align-self: stretch;
 `;
-
 
 const ProgressStatus = styled.div`
     display: flex;
@@ -729,7 +1061,6 @@ const UnfilledMark = styled.span`
     line-height: 150%;
 `;
 
-
 const StatusCount = styled.span`
     color: #111827;
     font-family: "Noto Sans KR", sans-serif;
@@ -738,6 +1069,7 @@ const StatusCount = styled.span`
     font-weight: 700;
     line-height: 150%;
 `;
+
 const ProgressBar = styled.div`
     width: 100%;
     height: 7px;
@@ -753,7 +1085,6 @@ const ProgressFill = styled.div`
     transition: width 0.3s ease;
 `;
 
-
 const ProgressBody = styled.div`
     display: flex;
     flex: 1;
@@ -761,7 +1092,6 @@ const ProgressBody = styled.div`
     flex-direction: column;
     gap: 8px;
     overflow-y: auto;
-    // padding: 12px;
 
     /* 스크롤바 숨기기 */
     scrollbar-width: none; /* Firefox */
@@ -880,12 +1210,6 @@ const StageDetail = styled.div`
     background: #F8F9FF;
 `;
 
-const StageDetailDivider = styled.div`
-    width: 100%;
-    height: 1px;
-    background: #E5E7EB;
-`;
-
 const DetailTitle = styled.p`
     margin: 0;
     color: #4F46E5;
@@ -997,22 +1321,272 @@ const HoldButton = styled.button`
     }
 `;
 
+/* ───────── 채팅 안 AI 제안 카드 ───────── */
 
-const StageContentItem = styled.div`
+const SuggestionCard = styled.div`
     display: flex;
+    width: 520px;
+    max-width: 100%;
+    padding: 16px;
     flex-direction: column;
-    gap: 3px;
+    align-items: flex-start;
+    gap: 12px;
+    box-sizing: border-box;
 
-    strong {
-        color: #374151;
-        font-size: 11px;
-        font-weight: 600;
+    border-radius: 12px;
+    border: 1px dashed #4F46E5;
+    background: #F8F9FF;
+    box-shadow:
+        0 2px 8px 0 rgba(15, 23, 41, 0.05),
+        0 1px 2px 0 rgba(15, 23, 41, 0.04);
+`;
+
+const SuggestionCardTitle = styled.h4`
+    margin: 0;
+    color: #4F46E5;
+    font-family: "Noto Sans KR";
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 700;
+    line-height: 150%; /* 18px */
+`;
+
+const SuggestionCardContent = styled.p`
+    align-self: stretch;
+    margin: 0;
+    color: #111827;
+    font-family: "Noto Sans KR";
+    font-size: 14px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 150%; /* 21px */
+    white-space: pre-line;
+    word-break: break-word;
+`;
+
+const SuggestionNotice = styled.p`
+    align-self: stretch;
+    margin: 0;
+    color: #6B7280;
+    font-family: "Noto Sans KR";
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 150%;
+`;
+
+/* ───────── 채팅 안 Critic 검토 카드 ───────── */
+
+const CriticReviewCard = styled.div`
+    display: flex;
+    width: 520px;
+    max-width: 100%;
+    padding: 16px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    box-sizing: border-box;
+
+    border-radius: 12px;
+    border: 1px solid #FDE68A;
+    background: #FFFBEB;
+`;
+
+const CriticReviewTitle = styled.h4`
+    margin: 0;
+    color: #92400E;
+    font-family: "Noto Sans KR";
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 700;
+    line-height: 150%; /* 18px */
+`;
+
+const CriticReviewSummary = styled.p`
+    margin: 0;
+    color: #78350F;
+    font-family: "Noto Sans KR";
+    font-size: 13px;
+    line-height: 150%;
+    word-break: break-word;
+`;
+
+// 이슈 사이는 박스 대신 구분선 (카드 안에 카드가 중첩되지 않게)
+const CriticIssue = styled.div`
+    display: flex;
+    width: 100%;
+    padding-top: 10px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    border-top: 1px solid #FDE68A;
+`;
+
+const CriticIssueStage = styled.span`
+    color: #6B7280;
+    font-family: "Noto Sans KR";
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 150%;
+`;
+
+const CriticIssueBody = styled.div`
+    display: flex;
+    width: 100%;
+    align-items: flex-start;
+    gap: 8px;
+`;
+
+const CriticBadge = styled.span`
+    flex-shrink: 0;
+    padding: 2px 8px;
+    border-radius: 4px;
+    display: flex;
+    align-items: flex-start;
+
+    background: ${({ $bg }) => $bg};
+    color: ${({ $color }) => $color};
+
+    font-family: "Noto Sans KR";
+    font-size: 11px;
+    font-style: normal;
+    font-weight: 700;
+    line-height: 150%;
+`;
+
+const CriticIssueDescription = styled.p`
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    color: #111827;
+    font-family: "Noto Sans KR";
+    font-size: 13px;
+    line-height: 150%;
+    word-break: break-word;
+`;
+
+const CriticIssueButton = styled.button`
+    display: flex;
+    padding: 8px 16px;
+    justify-content: center;
+    align-items: center;
+    border-radius: 8px;
+    border: 1px solid #D1D5DB;
+    background: #FFF;
+    cursor: pointer;
+    color: #111827;
+    font-family: "Noto Sans KR";
+    font-size: 14px;
+    font-style: normal;
+    font-weight: 500;
+    line-height: 150%; /* 21px */
+
+    &:hover {
+        background: #F9FAFB;
     }
+`;
 
-    span {
-        color: #6B7280;
-        font-size: 11px;
-        line-height: 1.6;
-        word-break: break-word;
+
+const CompleteCard = styled.div`
+    display: flex;
+    width: 520px;
+    padding: 16px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    border-radius: 12px;
+    border: 1px solid #BBF7D0;
+    background: #F0FDF4;
+`;
+
+const CompleteTitleArea = styled.div`
+    display: flex;
+    align-items: center;
+    gap: 8px;
+`;
+
+const CompleteCheckBadge = styled.span`
+    display: flex;
+    width: 20px;
+    height: 20px;
+    justify-content: center;
+    align-items: center;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: #16A34A;
+    font-family: "Noto Sans KR";
+    font-size: 11px;
+    font-style: normal;
+    font-weight: 700;
+    line-height: 150%; /* 16.5px */
+    color: #FFF;
+`;
+
+const CompleteTitle = styled.h4`
+    color: #166534;
+    font-family: "Noto Sans KR";
+    font-size: 14px;
+    font-style: normal;
+    font-weight: 700;
+    line-height: 150%;
+`;
+
+const CompleteDescription = styled.p`
+    align-self: stretch;
+    color: #14532D;
+    font-family: "Noto Sans KR";
+    font-size: 13px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 150%;
+    white-space: pre-line;
+`;
+
+const CompleteButtonArea = styled.div`
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+`;
+
+const CreatePlanButton = styled.button`
+    display: flex;
+    padding: 8px 16px;
+    justify-content: center;
+    align-items: center;
+    border: none;
+    border-radius: 8px;
+    background: #4F46E5;
+    color: #FFF;
+    font-family: "Noto Sans KR";
+    font-size: 14px;
+    font-style: normal;
+    font-weight: 500;
+    line-height: 150%;
+    cursor: pointer;
+
+    &:hover {
+        background: #4338CA;
+    }
+`;
+
+const ContinueRefiningButton = styled.button`
+    display: flex;
+    padding: 8px 16px;
+    justify-content: center;
+    align-items: center;
+    border-radius: 8px;
+    border: 1px solid #D1D5DB;
+    background: #FFF;
+    color: #111827;
+    font-family: "Noto Sans KR";
+    font-size: 14px;
+    font-style: normal;
+    font-weight: 500;
+    line-height: 150%;
+    cursor: pointer;
+
+    &:hover {
+        background: #F9FAFB;
     }
 `;

@@ -1,14 +1,21 @@
+
 import styled from "styled-components";
 import { useParams, useNavigate } from "react-router-dom";
 
 import { projectDetail as dev01 } from "../../data/projectdetails/dev01";
 import { projectDetail as dev02 } from "../../data/projectdetails/dev02";
 import { projectDetail as dev03 } from "../../data/projectdetails/dev03";
+import { projectDetail as dev04 } from "../../data/projectdetails/dev04";
+import { projectDetail as dev05 } from "../../data/projectdetails/dev05";
+import { projectDetail as dev06 } from "../../data/projectdetails/dev06";
 
 const projectDetails = {
     "1": dev01,
     "2": dev02,
     "3": dev03,
+    "4": dev04,
+    "5": dev05,
+    "6": dev06,
 };
 
 const statusInfo = {
@@ -24,6 +31,14 @@ const statusInfo = {
         label: "미작성",
         className: "unfilled",
     },
+};
+
+const getUnconfirmedMessage = (status) => {
+    if (status === "NEEDS_REVIEW") {
+        return "검토가 필요한 항목입니다. 워크스페이스에서 내용을 확인하고 확정해 주세요.";
+    }
+
+    return "아직 작성되지 않은 항목입니다.";
 };
 
 const formatContent = (content) => {
@@ -56,14 +71,17 @@ export default function FinalPlan() {
     const projectDetail = projectDetails[id] ?? dev01;
     const stages = projectDetail.stages ?? [];
 
+    // 확정된 항목 수
     const confirmedCount = stages.filter(
         (stage) => stage.status === "CONFIRMED"
     ).length;
 
+    // 미확정 항목
     const unconfirmedStages = stages.filter(
         (stage) => stage.status !== "CONFIRMED"
     );
 
+    // 상태별 항목 수
     const reviewCount = stages.filter(
         (stage) => stage.status === "NEEDS_REVIEW"
     ).length;
@@ -78,6 +96,18 @@ export default function FinalPlan() {
         day: "numeric",
     });
 
+    // 미확정 항목의 Markdown 안내 문구
+    const getMarkdownContent = (stage) => {
+        if (stage.status === "CONFIRMED") {
+            return (
+                formatContent(stage.content) ||
+                "작성된 내용이 없습니다."
+            );
+        }
+
+        return getUnconfirmedMessage(stage.status);
+    };
+
     // Markdown 내용 생성
     const createMarkdown = () => {
         return `# ${projectDetail.title}
@@ -90,11 +120,13 @@ export default function FinalPlan() {
 
 ${stages
                 .map((stage, index) => {
-                    const content = formatContent(stage.content);
+                    const status = statusInfo[stage.status];
 
                     return `## ${index + 1}. ${stage.title}
 
-${stage.status !== "CONFIRMED" ? `> **${statusInfo[stage.status]?.label ?? "미확정"}**\n\n` : ""}${content || "확정되지 않은 항목입니다. 내용을 임의로 생성하지 않았습니다."}`;
+${stage.status !== "CONFIRMED"
+                            ? `> **${status?.label ?? "미확정"}**\n\n`
+                            : ""}${getMarkdownContent(stage)}`;
                 })
                 .join("\n\n---\n\n")}
 `;
@@ -126,12 +158,20 @@ ${stage.status !== "CONFIRMED" ? `> **${statusInfo[stage.status]?.label ?? "미�
         URL.revokeObjectURL(url);
     };
 
+    // 최종 기획서의 해당 항목으로 이동
+    const handleMoveToSection = (stageId) => {
+        document
+            .getElementById(`stage-${stageId}`)
+            ?.scrollIntoView({
+                behavior: "smooth",
+                block: "center",
+            });
+    };
+
     return (
         <Container>
             <DocumentPreview>
                 <DocumentHeader>
-
-
                     <Title>{projectDetail.title}</Title>
 
                     <DocumentMeta>
@@ -182,6 +222,7 @@ ${stage.status !== "CONFIRMED" ? `> **${statusInfo[stage.status]?.label ?? "미�
                                         <SectionNumber>
                                             {String(index + 1).padStart(2, "0")}
                                         </SectionNumber>
+
                                         {stage.title}
                                     </SectionTitle>
 
@@ -200,11 +241,9 @@ ${stage.status !== "CONFIRMED" ? `> **${statusInfo[stage.status]?.label ?? "미�
                                     </SectionContent>
                                 ) : (
                                     <UnconfirmedBox>
-                                        <div>
-                                            <UnconfirmedDescription>
-                                                "확정되지 않은 항목입니다. 내용을 임의로 생성하지 않았습니다."
-                                            </UnconfirmedDescription>
-                                        </div>
+                                        <UnconfirmedDescription>
+                                            {getUnconfirmedMessage(stage.status)}
+                                        </UnconfirmedDescription>
                                     </UnconfirmedBox>
                                 )}
                             </Section>
@@ -269,7 +308,9 @@ ${stage.status !== "CONFIRMED" ? `> **${statusInfo[stage.status]?.label ?? "미�
                                 return (
                                     <IssueItem key={stage.id}>
                                         <IssueItemHeader>
-                                            <IssueBadge $status={status.className}>
+                                            <IssueBadge
+                                                $status={status.className}
+                                            >
                                                 {status.label}
                                             </IssueBadge>
 
@@ -278,14 +319,7 @@ ${stage.status !== "CONFIRMED" ? `> **${statusInfo[stage.status]?.label ?? "미�
                                             </IssueItemTitle>
 
                                             <MoveButton
-                                                onClick={() => {
-                                                    document
-                                                        .getElementById(`stage-${stage.id}`)
-                                                        ?.scrollIntoView({
-                                                            behavior: "smooth",
-                                                            block: "center",
-                                                        });
-                                                }}
+                                                onClick={() => navigate(`/projects/${id}`)}
                                             >
                                                 보완하기 →
                                             </MoveButton>
@@ -302,10 +336,11 @@ ${stage.status !== "CONFIRMED" ? `> **${statusInfo[stage.status]?.label ?? "미�
                             모든 항목이 확정되었습니다.
                         </CompleteMessage>
                     )}
-
                 </PanelSection>
 
-                <WorkspaceButton onClick={() => navigate(`/project/${id}`)}>
+                <WorkspaceButton
+                    onClick={() => navigate(`/projects/${id}`)}
+                >
                     워크스페이스로 돌아가기
                 </WorkspaceButton>
             </SidePanel>
