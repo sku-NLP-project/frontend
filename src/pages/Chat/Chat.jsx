@@ -770,7 +770,7 @@ export default function Chat() {
 
                     <DocumentBtn
                         onClick={handleCreateDocument}
-                        disabled={isLoadingDocument || isAnalyzing}
+                        disabled={isLoadingDocument || isAiWorking}
                     >
                         {isLoadingDocument
                             ? "기획서 생성 중..."
@@ -1129,9 +1129,17 @@ const DocumentBtn = styled.button`
     cursor: pointer;
     transition: all 0.2s ease;
 
-    &:hover {
+    &:hover:not(:disabled) {
         border-color: #A5B4FC;
         background: #EEF2FF;
+    }
+
+    &:disabled {
+        background: #F3F4F6;
+        border-color: #E5E7EB;
+        color: #9CA3AF;
+        cursor: not-allowed;
+        opacity: 0.7;
     }
 `;
 
