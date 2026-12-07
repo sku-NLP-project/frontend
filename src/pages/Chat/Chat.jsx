@@ -1,29 +1,24 @@
 import styled from "styled-components";
-import { useState, useEffect } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useState, useEffect, useRef } from "react";
+import { useParams, useNavigate, useLocation } from "react-router-dom";
 import aiProfile from "../../assets/images/aiProfile.svg";
 import ReviseModal from "../../components/ReviseModal";
-
-import { projectDetail as dev01 } from "../../data/projectdetails/dev01";
-import { projectDetail as dev02 } from "../../data/projectdetails/dev02";
-import { projectDetail as dev03 } from "../../data/projectdetails/dev03";
-import { projectDetail as dev04 } from "../../data/projectdetails/dev04";
-import { projectDetail as dev05 } from "../../data/projectdetails/dev05";
-import { projectDetail as dev06 } from "../../data/projectdetails/dev06";
-
-const projectDetails = {
-    "1": dev01,
-    "2": dev02,
-    "3": dev03,
-    "4": dev04,
-    "5": dev05,
-    "6": dev06,
-};
+import {
+    fetchProjectRoom, analyzeProject, sendMessage, deferSuggestion,
+    retryProject, createProjectDocument, updateProjectItem, evaluateProject, acceptSuggestion
+} from "../../api/projects";
+import { mapDetailToView, mapMessages, mergeMessages } from "../../api/mappers";;
 
 // 현재 AI가 묻고 있는 단계의 id (카드 클릭과 무관)
 const getCurrentStageId = (detail) =>
     detail.stages.find((stage) => stage.category === detail.currentStage)?.id ??
-    detail.stages[0]?.id;
+    detail.stages[0]?.id ??
+    null;
+const needsInitialAnalysis = (view) =>
+    view.stages.length > 0 &&
+    view.stages.every((stage) => stage.status === "NOT_STARTED") &&
+    !view.aiBusy &&
+    String(view.analysisStatus ?? "").toUpperCase() !== "FAILED";
 
 // AI 제안 정규화
 // schemas_v4 기준: { content: string, reason?: string }
@@ -39,7 +34,7 @@ const getSuggestion = (stage) => normalizeSuggestion(stage?.aiSuggestion);
 
 // Critic 이슈 유형 → 뱃지 (schemas_v4: critic.issues[].type)
 const ISSUE_TYPE_INFO = {
-    CONTRADICTION: { label: "모순", bg: "#FEF3C7", color: "#92400E;" },
+    CONTRADICTION: { label: "모순", bg: "#FEF3C7", color: "#92400E" },
     MISSING: { label: "누락", bg: "#FEF3C7", color: "#92400E;" },
     UNCLEAR: { label: "불명확", bg: "#F3F4F6", color: "#374151" },
     MISALIGNED: { label: "불일치", bg: "#FFEDD5", color: "#9A3412" },
@@ -77,48 +72,151 @@ const formatContent = (content) => {
 export default function Chat() {
     const { id } = useParams();
     const navigate = useNavigate();
+    const location = useLocation();
+    const stateIdea = location.state?.initialIdea;
+    const isEvaluatingRef = useRef(false);
 
-    // 프로젝트 ID에 따라 상세 데이터 선택
-    const projectDetail = projectDetails[id] ?? dev01;
+    // 분석 요청을 이미 보낸 프로젝트 id (개발 모드 StrictMode 의 이중 실행 방지)
+    const analyzeRequestedRef = useRef(new Set());
+
+    // 이 id 의 첫 로딩이 끝났는지 (재조회 때 전체 로딩 화면이 깜빡이지 않게)
+    const loadedIdRef = useRef(null);
+
+    const [isAnalyzing, setIsAnalyzing] = useState(false);
+
+    const [isSending, setIsSending] = useState(false);
+    const [sendError, setSendError] = useState("");
+
+    // '이 문제부터 다루기'로 채운 Critic 이슈 id (전송할 때 issueId 로 함께 보냄)
+    const [pendingIssueId, setPendingIssueId] = useState(null);
+
+    // 현재 보고 있는 프로젝트 id (응답이 늦게 도착했을 때 다른 프로젝트에 반영되지 않게)
+    const currentIdRef = useRef(id);
+    currentIdRef.current = id;
+
+    // 새 메시지가 생기면 맨 아래로 스크롤
+    const bottomRef = useRef(null);
+
+    // 기획서 
+    const [isLoadingDocument, setIsLoadingDocument] = useState(false);
+    const [document, setDocument] = useState(null);
+
+
+    // 서버에서 받아 온 프로젝트 상세 (불러오기 전에는 null)
+    const [projectDetail, setProjectDetail] = useState(null);
+    const [isLoading, setIsLoading] = useState(true);
+    const [loadError, setLoadError] = useState("");
+    const [reloadKey, setReloadKey] = useState(0);
 
     // 메시지 입력 상태
     const [message, setMessage] = useState("");
 
     // 대화 내역: 프로젝트당 하나, 단계와 무관
-    const [messages, setMessages] = useState(
-        projectDetail.conversationHistory ?? []
-    );
+    const [messages, setMessages] = useState([]);
 
     // 기획서 항목 상태
-    const [stages, setStages] = useState(projectDetail.stages);
+    const [stages, setStages] = useState([]);
 
     // 우측 카드에서 펼쳐 본 항목 (채팅과 무관, 펼침/모달 용도)
-    const [selectedStageId, setSelectedStageId] = useState(
-        getCurrentStageId(projectDetail)
-    );
+    const [selectedStageId, setSelectedStageId] = useState(null);
 
     const [isReviseModalOpen, setIsReviseModalOpen] = useState(false);
+
+    useEffect(() => {
+        bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    }, [messages, isSending, isAnalyzing]);
 
     // 보류를 누른 AI 제안 메시지 id (채팅 카드에서 '보류됨'으로 표시)
     const [heldMsgIds, setHeldMsgIds] = useState([]);
 
     const [isCompleteMessageVisible, setIsCompleteMessageVisible] = useState(true);
 
-    // 프로젝트 ID가 변경되면 해당 프로젝트 데이터로 초기화
+    // 프로젝트 상세 + 대화 이력 불러오기
     useEffect(() => {
-        setMessages(projectDetail.conversationHistory ?? []);
-        setStages(projectDetail.stages);
-        setSelectedStageId(getCurrentStageId(projectDetail));
-        setMessage("");
-        setIsReviseModalOpen(false);
-        setHeldMsgIds([]);
-        setIsCompleteMessageVisible(true);
-    }, [id]);
+        let ignore = false; // 프로젝트가 바뀌거나 언마운트된 뒤 도착한 응답 무시
+
+        const load = async () => {
+            try {
+
+                if (loadedIdRef.current !== id) setIsLoading(true);
+                setLoadError("");
+
+                const { detail, messages: apiMessages } = await fetchProjectRoom(id);
+
+                if (ignore) return;
+
+                const view = mapDetailToView(detail);
+
+                setProjectDetail(view);
+                loadedIdRef.current = id;
+                setStages(view.stages);
+                setMessages(
+                    mapMessages(apiMessages, {
+                        projectId: id,
+                        initialIdea: view.initialIdea ?? stateIdea,
+                        completed: view.completed,
+                    })
+                );
+                setSelectedStageId(getCurrentStageId(view));
+                setMessage("");
+                setPendingIssueId(null);
+                setSendError("");
+                setIsReviseModalOpen(false);
+                setHeldMsgIds([]);
+                setIsCompleteMessageVisible(true);
+            } catch (error) {
+                if (ignore) return;
+
+                console.error("채팅방 불러오기 실패:", error);
+                setLoadError(
+                    error.status === 404
+                        ? "프로젝트를 찾을 수 없습니다."
+                        : "프로젝트를 불러오지 못했습니다."
+                );
+            } finally {
+                if (!ignore) setIsLoading(false);
+            }
+        };
+
+        load();
+
+        return () => {
+            ignore = true;
+        };
+    }, [id, reloadKey]);
+
+    /* ───────── ⑤ 분석 호출 useEffect (불러오기 useEffect 아래에 추가) ─────────
+   프로젝트 생성 → 이 화면으로 이동 → 분석 전이면 Planner 를 한 번만 호출
+   성공·실패와 상관없이 끝나면 서버 상태를 다시 불러옴
+   (실패하면 서버가 기록한 오류 메시지/analysisStatus 가 반영됨) */
+
+    useEffect(() => {
+        if (!projectDetail || !needsInitialAnalysis(projectDetail)) return;
+        if (analyzeRequestedRef.current.has(id)) return;
+
+        analyzeRequestedRef.current.add(id);
+
+        const runAnalysis = async () => {
+            try {
+                setIsAnalyzing(true);
+                await analyzeProject(id);
+            } catch (error) {
+                console.error("초기 분석 실패:", error);
+            } finally {
+                setIsAnalyzing(false);
+                setReloadKey((key) => key + 1);
+            }
+        };
+
+        runAnalysis();
+    }, [projectDetail, id]);
+
 
     // 헤더에 표시할 "현재 단계": AI가 질문 중인 단계
     const currentStage = stages.find(
-        (stage) => stage.category === projectDetail.currentStage
+        (stage) => stage.category === projectDetail?.currentStage
     );
+
 
     // 카드에서 선택된 항목 (모달 대상)
     const selectedStage = stages.find((stage) => stage.id === selectedStageId);
@@ -142,24 +240,25 @@ export default function Chat() {
         : 0;
 
     // 확정: AI 제안 내용을 확정된 내용으로 옮기고 제안 영역은 비움
-    const handleConfirm = (stageId) => {
-        setStages((prevStages) =>
-            prevStages.map((stage) => {
-                if (stage.id !== stageId) return stage;
+    // const handleConfirm = (stageId) => {
+    //     setStages((prevStages) =>
+    //         prevStages.map((stage) => {
+    //             if (stage.id !== stageId) return stage;
 
-                const suggestion = getSuggestion(stage);
-                if (!suggestion && !stage.draftContent) return stage;
+    //             const suggestion = getSuggestion(stage);
+    //             if (!suggestion && !stage.draftContent) return stage;
 
-                return {
-                    ...stage,
-                    content: stage.draftContent ?? suggestion?.content,
-                    draftContent: null,
-                    aiSuggestion: null,
-                    status: "CONFIRMED",
-                };
-            })
-        );
-    };
+    //             return {
+    //                 ...stage,
+    //                 content: stage.draftContent ?? suggestion?.content,
+    //                 draftContent: null,
+    //                 aiSuggestion: null,
+    //                 status: "CONFIRMED",
+    //             };
+    //         })
+    //     );
+    // };
+
 
 
     // 보류(우측 패널): 상태는 '검토 필요' 그대로 두고 카드만 접음
@@ -174,47 +273,216 @@ export default function Chat() {
     };
 
     // 모달에서 저장
-    const handleModalSave = (updatedContent, status) => {
-        setStages((prevStages) =>
-            prevStages.map((stage) => {
-                if (stage.id !== selectedStageId) return stage;
+    const handleModalSave = async (updatedContent, status) => {
+        const stage = stages.find((item) => item.id === selectedStageId);
 
-                if (status === "CONFIRMED") {
-                    return {
-                        ...stage,
-                        content: updatedContent,
-                        draftContent: null,
-                        aiSuggestion: null,
-                        status: "CONFIRMED",
-                    };
-                }
+        if (!stage) {
+            alert("수정할 기획 항목을 찾을 수 없습니다.");
+            return;
+        }
 
-                return {
-                    ...stage,
-                    draftContent: updatedContent,
-                    status: "NEEDS_REVIEW",
-                };
-            })
+        // 저장은 confirm: false, 저장 후 확정은 confirm: true
+        const shouldConfirm = status === "CONFIRMED";
+
+        try {
+            const result = await updateProjectItem(
+                id,
+                stage.category,
+                updatedContent,
+                shouldConfirm
+            );
+
+            console.log("API 응답:", result.project.items);
+
+            // 서버 응답으로 프로젝트와 기획 항목 갱신
+            applyActionResult(result);
+
+            // API 성공 후 모달 닫기
+            setIsReviseModalOpen(false);
+
+        } catch (error) {
+            console.error("기획 항목 수정 실패:", error);
+            alert(error.message || "기획 항목 수정에 실패했습니다.");
+        }
+    };
+
+
+    const isAiWorking = isAnalyzing || isSending || !!projectDetail?.aiBusy;
+
+    // 서버가 돌려준 { project, messages, justCompleted } 를 화면에 반영
+    // (메시지 전송 외에 제안 확정·항목 수정 같은 액션 API 도 같은 모양이라 재사용 가능)
+
+    const applyActionResult = (result, { skipAutoEvaluate = false } = {}) => {
+        const view = mapDetailToView(result.project);
+
+        setProjectDetail(view);
+        setStages(view.stages);
+
+        setMessages((prev) =>
+            mergeMessages(
+                prev,
+                mapMessages(result.messages, { projectId: id }),
+                { projectId: id, completed: view.completed }
+            )
         );
 
-        setIsReviseModalOpen(false);
+        if (result.justCompleted) {
+            setIsCompleteMessageVisible(true);
+        }
+
+        if (result.warnings?.length) {
+            console.warn("서버 경고:", result.warnings);
+        }
+
+        const allConfirmed =
+            view.stages.length === 10 &&
+            view.stages.every((stage) => stage.status === "CONFIRMED");
+
+        if (allConfirmed && !view.completed && !skipAutoEvaluate) {
+            handleEvaluate();
+        }
     };
 
     // 메시지 전송
-    const handleSend = () => {
+    const handleSend = async () => {
         const text = message.trim();
-        if (!text) return;
+        if (!text || isAiWorking) return;
 
+        const issueId = pendingIssueId;
+        const tempId = `temp-${Date.now()}`;
+
+        // 내 메시지를 먼저 화면에 표시 (응답을 기다리는 동안 비어 보이지 않게)
         setMessages((prev) => [
             ...prev,
-            { id: Date.now(), role: "user", content: text },
+            { id: tempId, role: "user", content: text },
         ]);
         setMessage("");
+        setPendingIssueId(null);
+        setSendError("");
+        setIsSending(true);
 
-        // TODO: API 호출
-        // 응답이 오면
-        //   1) setMessages(prev => [...prev, AI 메시지])
-        //   2) setStages(서버가 내려준 기획서 상태)  ← AI 응답 완료 시 갱신
+        try {
+            const result = await sendMessage(id, text, issueId);
+
+            // 응답을 기다리는 사이 다른 프로젝트로 이동했다면 반영하지 않음
+            if (currentIdRef.current !== id) return;
+
+            applyActionResult(result);
+        } catch (error) {
+            console.error("메시지 전송 실패:", error);
+
+            if (currentIdRef.current !== id) return;
+
+            const isRejected = error.status >= 400 && error.status < 500;
+
+            if (isRejected) {
+                // 서버가 요청 자체를 거부함 (빈 내용, AI 처리 중 등)
+                // → 임시 메시지를 지우고 입력한 내용을 되돌려 놓음
+                setMessages((prev) => prev.filter((msg) => msg.id !== tempId));
+                setMessage(text);
+                setPendingIssueId(issueId);
+                setSendError(error.message || "메시지를 전송하지 못했습니다.");
+            } else {
+                // 서버 오류·연결 끊김 → 서버가 사용자 메시지와 실패 기록을 남겼을 수 있으므로
+                // 서버 상태를 다시 불러와서 맞춤 (실패 메시지는 오류 카드로 표시됨)
+                setReloadKey((key) => key + 1);
+            }
+        } finally {
+            setIsSending(false);
+        }
+    };
+
+
+
+
+
+    const handleCreateDocument = async () => {
+        try {
+            setIsLoadingDocument(true);
+
+            // 최종 기획서 생성 API 호출
+            const response = await createProjectDocument(id);
+
+            console.log("최종 기획서 생성 결과:", response);
+
+            // 생성 결과를 전달하지 않고 FinalPlan 페이지로 이동
+            // FinalPlan.jsx에서 GET API로 기획서를 조회함
+            navigate(`/projects/${id}/document`);
+
+        } catch (error) {
+            console.error("최종 기획서 생성 실패:", error);
+            alert(error.message || "최종 기획서 생성에 실패했습니다.");
+        } finally {
+            setIsLoadingDocument(false);
+        }
+    };
+
+    const handleConfirm = async (stageId) => {
+        const stage = stages.find((item) => item.id === stageId);
+        if (!stage) return;
+
+        const suggestion = getSuggestion(stage);
+        const content = stage.draftContent ?? suggestion?.content ?? stage.content;
+
+        if (!content || content.trim() === "" || content.trim() === "미정") {
+            alert("내용을 입력한 뒤 확정할 수 있습니다.");
+            return;
+        }
+
+        try {
+            const result = await updateProjectItem(
+                id,
+                stage.category,
+                content,
+                true
+            );
+
+            // 서버 응답을 기존 화면 데이터에 반영
+            applyActionResult(result);
+
+        } catch (error) {
+            console.error("기획 항목 확정 실패:", error);
+            alert(error.message || "기획 항목 확정에 실패했습니다.");
+        }
+    };
+
+    const handleAcceptSuggestion = async (suggestionId) => {
+        try {
+            const result = await acceptSuggestion(id, suggestionId);
+            applyActionResult(result);
+        } catch (error) {
+            console.error("AI 제안 확정 실패:", error);
+            alert(error.message || "AI 제안 확정에 실패했습니다.");
+        }
+    };
+
+    const handleDeferSuggestion = async (suggestionId) => {
+        try {
+            const result = await deferSuggestion(id, suggestionId);
+            applyActionResult(result);
+            console.log("제안 보류 완료");
+        } catch (error) {
+            console.error("AI 제안 보류 실패:", error);
+            alert(error.message || "AI 제안 보류에 실패했습니다.");
+        }
+    };
+
+    const handleEvaluate = async () => {
+        if (isEvaluatingRef.current) return;
+
+        isEvaluatingRef.current = true;
+
+        try {
+            const result = await evaluateProject(id);
+
+            // 평가 결과 반영 시 자동 평가가 다시 호출되지 않도록 방지
+            applyActionResult(result, { skipAutoEvaluate: true });
+        } catch (error) {
+            console.error("완료 검증 실패:", error);
+            alert(error.message || "완료 검증에 실패했습니다.");
+        } finally {
+            isEvaluatingRef.current = false;
+        }
     };
 
     // Enter 전송, Shift+Enter 줄바꿈 (한글 입력 조합 중에는 무시)
@@ -225,25 +493,61 @@ export default function Chat() {
         }
     };
 
-    const retryAI = () => {
-        // 재시도 api 호출
-        console.log("AI 응답 재시도");
+    const retryAI = async () => {
+        try {
+            console.log("AI 응답 재시도");
+
+            // 재시도 API 호출
+            const response = await retryProject(id);
+
+            console.log("AI 재시도 결과:", response);
+
+            // 프로젝트 정보 갱신
+            setProjectDetail(response.project);
+
+            // 메시지 목록 갱신
+            setMessages(response.messages ?? []);
+
+            // 경고 메시지 확인
+            if (response.warnings?.length > 0) {
+                console.warn("재시도 경고:", response.warnings);
+            }
+
+            // 기획 완료 여부 확인
+            if (response.justCompleted) {
+                console.log("기획이 완료되었습니다.");
+            }
+
+        } catch (error) {
+            console.error("AI 재시도 실패:", error);
+
+            alert(
+                error.message || "AI 응답 재시도에 실패했습니다."
+            );
+        }
     };
 
     // AI 제안 메시지 카드 (interviewer.suggestions[] / planner.drafts[])
+
     const renderSuggestionMessage = (msg) => {
         const stage = stages.find((s) => s.category === msg.stageCategory);
         const suggestion = normalizeSuggestion(msg.content);
 
         const isConfirmed = stage?.status === "CONFIRMED";
         const isHeld = heldMsgIds.includes(msg.id);
+
+        const isLatestSuggestion =
+            !suggestion?.id || stage?.aiSuggestion?.id === suggestion.id;
+
         const canAct =
-            !!stage && !isConfirmed && !isHeld &&
+            !!stage &&
+            !isConfirmed &&
+            !isHeld &&
+            isLatestSuggestion &&
             (!!stage.aiSuggestion || !!stage.draftContent);
 
         return (
             <AIMessageWrapper>
-
                 <SuggestionCard>
                     <SuggestionCardTitle>
                         AI 제안 · {stage?.title ?? "기획 항목"}
@@ -273,7 +577,9 @@ export default function Chat() {
                                 <ActionButtons>
                                     <ConfirmButton
                                         type="button"
-                                        onClick={() => handleConfirm(stage.id)}
+                                        onClick={() =>
+                                            handleAcceptSuggestion(suggestion.id)
+                                        }
                                     >
                                         확정
                                     </ConfirmButton>
@@ -287,9 +593,14 @@ export default function Chat() {
 
                                     <HoldButton
                                         type="button"
-                                        onClick={() =>
-                                            setHeldMsgIds((prev) => [...prev, msg.id])
-                                        }
+                                        onClick={async () => {
+                                            await handleDeferSuggestion(suggestion.id);
+                                            setHeldMsgIds((prev) =>
+                                                prev.includes(msg.id)
+                                                    ? prev
+                                                    : [...prev, msg.id]
+                                            );
+                                        }}
                                     >
                                         보류
                                     </HoldButton>
@@ -301,6 +612,7 @@ export default function Chat() {
             </AIMessageWrapper>
         );
     };
+
 
     // Critic 검토 메시지 카드 (critic.message / critic.issues[])
     const renderCriticMessage = (msg) => {
@@ -357,11 +669,10 @@ export default function Chat() {
 
                                 <CriticIssueButton
                                     type="button"
-                                    onClick={() =>
-                                        setMessage(
-                                            issue.question ?? issue.relatedQuestion ?? ""
-                                        )
-                                    }
+                                    onClick={() => {
+                                        setMessage(issue.question ?? issue.relatedQuestion ?? "");
+                                        setPendingIssueId(issue.id ?? null);
+                                    }}
                                 >
                                     이 문제부터 다루기
                                 </CriticIssueButton>
@@ -392,9 +703,10 @@ export default function Chat() {
                     <CompleteButtonArea>
                         <CreatePlanButton
                             type="button"
-                            onClick={() => navigate(`/projects/finalplan/${id}`)}
+                            onClick={handleCreateDocument}
+                            disabled={isLoadingDocument}
                         >
-                            최종 기획서 생성
+                            {isLoadingDocument ? "기획서 생성 중..." : "최종 기획서 생성"}
                         </CreatePlanButton>
 
                         <ContinueRefiningButton
@@ -409,6 +721,39 @@ export default function Chat() {
         );
     };
 
+
+
+    // 1) 불러오는 중
+    if (isLoading) {
+        return (
+            <OuterContainer>
+                <StateMessage>프로젝트를 불러오는 중입니다...</StateMessage>
+            </OuterContainer>
+        );
+    }
+
+    // 2) 불러오기 실패
+    if (loadError || !projectDetail) {
+        return (
+            <OuterContainer>
+                <StateMessage>
+                    <p>{loadError || "프로젝트를 불러오지 못했습니다."}</p>
+
+                    <StateButtons>
+                        <RetryButton onClick={() => setReloadKey((key) => key + 1)}>
+                            다시 불러오기
+                        </RetryButton>
+
+                        <ContinueRefiningButton onClick={() => navigate("/projects")}>
+                            내 프로젝트로
+                        </ContinueRefiningButton>
+                    </StateButtons>
+                </StateMessage>
+            </OuterContainer>
+        );
+    }
+
+    // 3) 정상 화면
     return (
         <OuterContainer>
             <ChatContainer>
@@ -424,84 +769,126 @@ export default function Chat() {
                     </ChatHeaderInfo>
 
                     <DocumentBtn
-                        onClick={() => navigate(`/projects/finalplan/${id}`)}
+                        onClick={handleCreateDocument}
+                        disabled={isLoadingDocument || isAnalyzing}
                     >
-                        최종 기획서 보기
+                        {isLoadingDocument
+                            ? "기획서 생성 중..."
+                            : "기획서 보러가기"}
                     </DocumentBtn>
                 </ChatHeader>
 
                 {/* 채팅 대화 내역 */}
                 <MessageContainer>
-                    {messages.map((msg) => (
-                        <MessageRow
-                            key={msg.id}
-                            $isUser={msg.role === "user"}
-                        >
-                            {msg.type === "error" ? (
-                                <ErrorBubble>
-                                    <ErrorTitle>
-                                        {msg.title || "AI 응답 오류"}
-                                    </ErrorTitle>
+                    {messages.map((msg) => {
 
-                                    <MessageText>
-                                        {typeof msg.content === "string"
-                                            ? msg.content
-                                            : formatContent(msg.content)}
-                                    </MessageText>
+                        return (
+                            <MessageRow
+                                key={msg.id}
+                                $isUser={msg.role === "user"}
+                            >
+                                {msg.type === "error" ? (
+                                    <ErrorBubble>
+                                        <ErrorTitle>
+                                            {msg.title || "AI 응답 오류"}
+                                        </ErrorTitle>
 
-                                    <RetryButton onClick={retryAI}>
-                                        다시 시도
-                                    </RetryButton>
-                                </ErrorBubble>
+                                        <MessageText>
+                                            {typeof msg.content === "string"
+                                                ? msg.content
+                                                : formatContent(msg.content)}
+                                        </MessageText>
 
-                            ) : msg.type === "suggestion" ? (
-                                renderSuggestionMessage(msg)
+                                        <RetryButton onClick={retryAI}>
+                                            다시 시도
+                                        </RetryButton>
+                                    </ErrorBubble>
 
-                            ) : msg.type === "critic_review" ? (
-                                renderCriticMessage(msg)
+                                ) : msg.type === "suggestion" ? (
+                                    renderSuggestionMessage(msg)
 
-                            ) : msg.type === "complete" ? (
-                                isCompleteMessageVisible && renderCompleteMessage(msg)
+                                ) : msg.type === "critic_review" ? (
+                                    renderCriticMessage(msg)
 
-                            ) : msg.role === "assistant" ? (
-                                <AIMessageWrapper>
-                                    <AIProfileImage src={aiProfile} alt="AI 프로필" />
+                                ) : msg.type === "complete" ? (
+                                    isCompleteMessageVisible && renderCompleteMessage(msg)
 
-                                    <MessageBubble $isUser={false}>
+                                ) : msg.role === "assistant" ? (
+                                    <AIMessageWrapper>
+                                        <AIProfileImage src={aiProfile} alt="AI 프로필" />
+
+                                        <MessageBubble $isUser={false}>
+                                            <MessageText>
+                                                {typeof msg.content === "string"
+                                                    ? msg.content
+                                                    : formatContent(msg.content)}
+                                            </MessageText>
+                                        </MessageBubble>
+                                    </AIMessageWrapper>
+
+                                ) : (
+                                    <MessageBubble $isUser={true}>
                                         <MessageText>
                                             {typeof msg.content === "string"
                                                 ? msg.content
                                                 : formatContent(msg.content)}
                                         </MessageText>
                                     </MessageBubble>
-                                </AIMessageWrapper>
+                                )}
+                            </MessageRow>
+                        );
+                    })}
 
-                            ) : (
-                                <MessageBubble $isUser={true}>
-                                    <MessageText>
-                                        {typeof msg.content === "string"
-                                            ? msg.content
-                                            : formatContent(msg.content)}
-                                    </MessageText>
-                                </MessageBubble>
-                            )}
-                        </MessageRow>
-                    ))}
+                    {isAnalyzing && (
+                        <AIMessageWrapper>
+                            <AIProfileImage src={aiProfile} alt="AI 프로필" />
+
+                            <MessageBubble $isUser={false}>
+                                <MessageText>
+                                    아이디어를 분석하고 있습니다. 잠시만 기다려 주세요.
+                                </MessageText>
+                            </MessageBubble>
+                        </AIMessageWrapper>
+                    )}
+
+                    {isSending && (
+                        <AIMessageWrapper>
+                            <AIProfileImage src={aiProfile} alt="AI 프로필" />
+
+                            <MessageBubble $isUser={false}>
+                                <AIProfileImage src={aiProfile} alt="AI 프로필" />
+                                AI가 다음 질문을 준비하고 있습니다…
+                            </MessageBubble>
+                        </AIMessageWrapper>
+                    )}
+
+                    <div ref={bottomRef} />
+
+                    {sendError && <InputError>{sendError}</InputError>}
+
                 </MessageContainer>
 
                 {/* 메시지 입력 */}
                 <InputContainer>
                     <IdeaInput
                         value={message}
-                        onChange={(e) => setMessage(e.target.value)}
+                        onChange={(e) => {
+                            setMessage(e.target.value);
+                            if (!e.target.value) setPendingIssueId(null);
+                        }}
                         onKeyDown={handleKeyDown}
-                        placeholder="답변을 입력하세요 (Shift+Enter 줄바꿈)"
+                        disabled={isAiWorking}
+                        placeholder={
+                            isAiWorking
+                                ? "AI 응답을 기다리는 중입니다"
+                                : "답변을 입력하세요 (Shift+Enter 줄바꿈)"
+                        }
                     />
 
                     <SendBtn
                         type="button"
                         onClick={handleSend}
-                        disabled={!message.trim()}
+                        disabled={!message.trim() || isAiWorking}
                     >
                         전송
                     </SendBtn>
@@ -1087,28 +1474,32 @@ const ProgressFill = styled.div`
 
 const ProgressBody = styled.div`
     display: flex;
+    width: 100%;
     flex: 1;
+    min-width: 0;
     min-height: 0;
     flex-direction: column;
     gap: 8px;
     overflow-y: auto;
 
-    /* 스크롤바 숨기기 */
-    scrollbar-width: none; /* Firefox */
-    -ms-overflow-style: none; /* IE, Edge */
+    scrollbar-width: none;
+    -ms-overflow-style: none;
 
     &::-webkit-scrollbar {
-        display: none; /* Chrome, Safari */
+        display: none;
     }
 `;
 
 const StageCard = styled.div`
     display: flex;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     padding: 14px 16px;
     flex-direction: column;
     align-items: flex-start;
     gap: 6px;
-    align-self: stretch;
+    flex-shrink: 0;
 
     border-radius: 12px;
     border: 1px solid #EEF0F3;
@@ -1135,6 +1526,8 @@ const StageCard = styled.div`
 const StageCardHeader = styled.div`
     display: flex;
     width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
@@ -1222,6 +1615,9 @@ const DetailTitle = styled.p`
 
 const SuggestionBox = styled.div`
     display: flex;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     padding: 10px;
     flex-direction: column;
     gap: 7px;
@@ -1231,15 +1627,21 @@ const SuggestionBox = styled.div`
 `;
 
 const SuggestionContent = styled.p`
-    align-self: stretch;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     margin: 0;
+
     color: #111827;
     font-family: "Noto Sans KR", sans-serif;
     font-size: 13px;
     font-style: normal;
     font-weight: 400;
     line-height: 150%;
+
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
 `;
 
 const SuggestionReason = styled.p`
@@ -1589,4 +1991,42 @@ const ContinueRefiningButton = styled.button`
     &:hover {
         background: #F9FAFB;
     }
+`;
+const StateMessage = styled.div`
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 16px;
+
+    color: #6B7280;
+    font-family: "Noto Sans KR", sans-serif;
+    font-size: 14px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 150%;
+
+    p {
+        margin: 0;
+    }
+`;
+
+const StateButtons = styled.div`
+    display: flex;
+    align-items: center;
+    gap: 8px;
+`;
+const InputError = styled.p`
+    width: 100%;
+    margin: 0;
+    padding: 8px 24px 0;
+    box-sizing: border-box;
+
+    color: #DC2626;
+    font-family: "Noto Sans KR", sans-serif;
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 150%;
 `;

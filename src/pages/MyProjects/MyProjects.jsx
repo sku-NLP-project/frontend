@@ -6,15 +6,84 @@ import num1 from "../../assets/images/num1.svg";
 import num2 from "../../assets/images/num2.svg";
 import num3 from "../../assets/images/num3.svg";
 import { useNavigate } from 'react-router-dom';
-import { projects } from "../../data/projects";
+import { useEffect, useState } from "react";
+import { getProjects } from "../../api/projects";
+import { mapProjectToListItem } from "../../api/mappers";
 
 export default function MyProjects() {
-    const hasProjects = projects.length > 0;
-
     const navigate = useNavigate();
+
+    const [projects, setProjects] = useState([]);
+    const [isLoading, setIsLoading] = useState(true);
+    const [loadError, setLoadError] = useState("");
+    const [reloadKey, setReloadKey] = useState(0);
+
+    // 프로젝트 목록 불러오기
+    useEffect(() => {
+        let ignore = false; // 화면을 떠난 뒤 도착한 응답 무시
+
+        const load = async () => {
+            try {
+                setIsLoading(true);
+                setLoadError("");
+
+                const data = await getProjects();
+
+                if (ignore) return;
+
+                setProjects((data ?? []).map(mapProjectToListItem));
+            } catch (error) {
+                if (ignore) return;
+
+                console.error("프로젝트 목록 조회 실패:", error);
+                setLoadError("프로젝트 목록을 불러오지 못했습니다.");
+            } finally {
+                if (!ignore) setIsLoading(false);
+            }
+        };
+
+        load();
+
+        return () => {
+            ignore = true;
+        };
+    }, [reloadKey]);
+
+    const hasProjects = projects.length > 0;
 
     const handleNewProject = () => {
         navigate("/");
+    };
+
+    // 본문: 불러오는 중 → 실패 → 목록 → 비어 있음 순서로 표시
+    // (불러오는 동안 '프로젝트 없음' 화면이 잠깐 보이지 않게)
+    const renderBody = () => {
+        if (isLoading) {
+            return <StateText>프로젝트를 불러오는 중입니다...</StateText>;
+        }
+
+        if (loadError) {
+            return (
+                <StateText>
+                    <p>{loadError}</p>
+
+                    <RetryButton onClick={() => setReloadKey((key) => key + 1)}>
+                        다시 불러오기
+                    </RetryButton>
+                </StateText>
+            );
+        }
+
+        if (hasProjects) {
+            return (
+                <ListProject
+                    projects={projects}
+                    onNewProject={handleNewProject}
+                />
+            );
+        }
+
+        return <DefaultProject onNewProject={handleNewProject} />;
     };
 
     return (
@@ -34,16 +103,7 @@ export default function MyProjects() {
                 )}
             </MyProjectsHeader>
 
-            <MyProjectsBody>
-                {hasProjects ? (
-                    <ListProject
-                        projects={projects}
-                        onNewProject={handleNewProject}
-                    />
-                ) : (
-                    <DefaultProject onNewProject={handleNewProject} />
-                )}
-            </MyProjectsBody>
+            <MyProjectsBody>{renderBody()}</MyProjectsBody>
         </MyProjectContainer>
     );
 }
@@ -121,7 +181,7 @@ function ListProject({ projects, onNewProject }) {
                                         <ProgressInfo>
                                             <span>확정</span>
                                             <strong>{project.progress}</strong>
-                                            <span>/ 10</span>
+                                            <span>/ {project.total}</span>
                                         </ProgressInfo>
 
                                         {project.review > 0 && (
@@ -134,13 +194,9 @@ function ListProject({ projects, onNewProject }) {
                             </ProjectMeta>
                         </ProjectInfo>
 
-                        {isAnalysisFailed ? (
-                            <ProgressBarPlaceholder />
-                        ) : (
+                        {!isAnalysisFailed && (
                             <ProgressBar>
-                                <ProgressFill
-                                    $progress={project.progress}
-                                />
+                                <ProgressFill $progress={(project.progress / project.total) * 100} />
                             </ProgressBar>
                         )}
 
@@ -502,11 +558,32 @@ const ProgressBar = styled.div`
 
 // 진행바 채워지는 부분
 const ProgressFill = styled.div`
-    width: ${({ $progress }) => `${$progress * 10}%`};
+    width: ${({ $progress }) => `${$progress}%`};
     height: 100%;
     background: #4F46E5;
     border-radius: 999px;
     transition: width 0.3s ease;
+`;
+
+// 신규: 불러오는 중 / 불러오기 실패 안내
+const StateText = styled.div`
+    display: flex;
+    width: 100%;
+    padding: 60px 0;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+
+    color: #6B7280;
+    font-family: "Noto Sans KR", sans-serif;
+    font-size: 14px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 150%;
+
+    p {
+        margin: 0;
+    }
 `;
 // 프로젝트 액션 영역
 const ProjectActions = styled.div`

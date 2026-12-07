@@ -19,8 +19,7 @@ export default function Header() {
             </LogoLink>
 
             <UserSection>
-                <UserName to="/projects">내 프로젝트</UserName>
-                <ProfileImage src="/profile.png" alt="프로필" />
+                <UserName to="/projects">내 프로젝트 보기</UserName>
             </UserSection>
         </HeaderContainer>
     );

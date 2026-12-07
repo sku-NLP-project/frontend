@@ -1,22 +1,8 @@
 
 import styled from "styled-components";
-import { useParams, useNavigate } from "react-router-dom";
-
-import { projectDetail as dev01 } from "../../data/projectdetails/dev01";
-import { projectDetail as dev02 } from "../../data/projectdetails/dev02";
-import { projectDetail as dev03 } from "../../data/projectdetails/dev03";
-import { projectDetail as dev04 } from "../../data/projectdetails/dev04";
-import { projectDetail as dev05 } from "../../data/projectdetails/dev05";
-import { projectDetail as dev06 } from "../../data/projectdetails/dev06";
-
-const projectDetails = {
-    "1": dev01,
-    "2": dev02,
-    "3": dev03,
-    "4": dev04,
-    "5": dev05,
-    "6": dev06,
-};
+import { useParams, useNavigate, useLocation } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { getProjectDocument } from "../../api/projects";
 
 const statusInfo = {
     CONFIRMED: {
@@ -33,12 +19,65 @@ const statusInfo = {
     },
 };
 
+const normalizeStatus = (status) => {
+    const value = String(status ?? "").toUpperCase();
+
+    if (value === "CONFIRMED") return "CONFIRMED";
+
+    if (value === "DRAFT" || value === "NEEDS_REVIEW") {
+        return "NEEDS_REVIEW";
+    }
+
+    if (value === "EMPTY" || value === "NOT_STARTED") {
+        return "NOT_STARTED";
+    }
+
+    return "NOT_STARTED";
+};
+
+const defaultStages = [
+    ["SERVICE_OVERVIEW", "서비스 개요"],
+    ["PROBLEM_DEFINITION", "문제 정의"],
+    ["TARGET_USER", "타깃 사용자"],
+    ["USER_NEEDS", "사용자 니즈"],
+    ["SOLUTION_STRATEGY", "해결 전략"],
+    ["DIFFERENTIATION", "차별성"],
+    ["CORE_FEATURES", "핵심 기능"],
+    ["MVP_SCOPE", "MVP 범위"],
+    ["FEASIBILITY", "실현 가능성"],
+    ["RISKS_AND_CONSIDERATIONS", "리스크 및 고려사항"],
+];
+
+// API 응답을 화면에서 사용할 stages 형태로 변환
+const normalizeStages = (documentData) => {
+    // sections에 10개 항목이 모두 들어 있으므로
+    // sections를 우선 사용
+    const apiStages =
+        documentData?.sections?.length > 0
+            ? documentData.sections
+            : documentData?.unconfirmed ?? [];
+
+    return defaultStages.map(([category, title], index) => {
+        const item = apiStages.find(
+            (stage) => stage.category === category
+        );
+
+        return {
+            id: index + 1,
+            category,
+            title: item?.title ?? title,
+            status: normalizeStatus(item?.status),
+            content: item?.content ?? null,
+        };
+    });
+};
+
 const getUnconfirmedMessage = (status) => {
     if (status === "NEEDS_REVIEW") {
         return "검토가 필요한 항목입니다. 워크스페이스에서 내용을 확인하고 확정해 주세요.";
     }
 
-    return "아직 작성되지 않은 항목입니다.";
+    return "아직 작성되지 않았습니다.";
 };
 
 const formatContent = (content) => {
@@ -67,21 +106,68 @@ const formatContent = (content) => {
 export default function FinalPlan() {
     const { id } = useParams();
     const navigate = useNavigate();
+    const location = useLocation();
 
-    const projectDetail = projectDetails[id] ?? dev01;
-    const stages = projectDetail.stages ?? [];
+    const [documentData, setDocumentData] = useState(
+        location.state?.document ?? null
+    );
+    const [isLoading, setIsLoading] = useState(
+        !location.state?.document
+    );
+    const [error, setError] = useState("");
 
-    // 확정된 항목 수
-    const confirmedCount = stages.filter(
-        (stage) => stage.status === "CONFIRMED"
-    ).length;
+    const projectTitle =
+        location.state?.projectTitle ??
+        documentData?.title ??
+        "최종 기획서";
 
-    // 미확정 항목
+    // 최종 기획서 조회
+    useEffect(() => {
+        // 이전 화면에서 생성 결과를 전달받았다면 GET 생략
+        if (location.state?.document) {
+            setDocumentData(location.state.document);
+            setIsLoading(false);
+            return;
+        }
+
+        const fetchDocument = async () => {
+            try {
+                setIsLoading(true);
+
+                const response = await getProjectDocument(id);
+
+                // GET 응답이 document 객체 자체인지,
+                // { document: {...} } 형태인지 모두 대응
+                setDocumentData(response?.document ?? response);
+            } catch (error) {
+                console.error("최종 기획서 조회 실패:", error);
+
+                if (error.status === 404) {
+                    // 아직 생성된 기획서가 없는 경우
+                    setDocumentData(null);
+                } else {
+                    setError(
+                        error.message || "최종 기획서를 불러오지 못했습니다."
+                    );
+                }
+            } finally {
+                setIsLoading(false);
+            }
+        };
+
+        fetchDocument();
+    }, [id, location.state]);
+
+    // API 데이터가 없으면 기본 10개 항목 표시
+    const stages = normalizeStages(documentData);
+
+    const confirmedCount = documentData?.confirmedCount ??
+        stages.filter((stage) => stage.status === "CONFIRMED").length;
+
     const unconfirmedStages = stages.filter(
         (stage) => stage.status !== "CONFIRMED"
     );
 
-    // 상태별 항목 수
     const reviewCount = stages.filter(
         (stage) => stage.status === "NEEDS_REVIEW"
     ).length;
@@ -90,46 +176,43 @@ export default function FinalPlan() {
         (stage) => stage.status === "NOT_STARTED"
     ).length;
 
-    const generatedDate = new Date().toLocaleDateString("ko-KR", {
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-    });
+    const generatedDate = documentData?.createdAt
+        ? new Date(documentData.createdAt).toLocaleDateString("ko-KR", {
+            year: "numeric",
+            month: "long",
+            day: "numeric",
+        })
+        : "-";
 
-    // 미확정 항목의 Markdown 안내 문구
-    const getMarkdownContent = (stage) => {
-        if (stage.status === "CONFIRMED") {
-            return (
-                formatContent(stage.content) ||
-                "작성된 내용이 없습니다."
-            );
+    // 서버 Markdown이 있으면 그대로 사용
+    const createMarkdown = () => {
+        if (documentData?.markdown) {
+            return documentData.markdown;
         }
 
-        return getUnconfirmedMessage(stage.status);
-    };
+        // 아직 서버 기획서가 없는 경우 화면용 기본 Markdown 생성
+        return `# ${projectTitle}
 
-    // Markdown 내용 생성
-    const createMarkdown = () => {
-        return `# ${projectDetail.title}
-
-생성일: ${generatedDate}
+생성일: -
 확정: ${confirmedCount}개
 미확정: ${unconfirmedStages.length}개
 
 ---
 
-${stages
-                .map((stage, index) => {
-                    const status = statusInfo[stage.status];
+${stages.map((stage, index) => {
+            const status = statusInfo[stage.status];
 
-                    return `## ${index + 1}. ${stage.title}
+            const content =
+                stage.status === "CONFIRMED"
+                    ? formatContent(stage.content) || "작성된 내용이 없습니다."
+                    : getUnconfirmedMessage(stage.status);
+
+            return `## ${index + 1}. ${stage.title}
 
 ${stage.status !== "CONFIRMED"
-                            ? `> **${status?.label ?? "미확정"}**\n\n`
-                            : ""}${getMarkdownContent(stage)}`;
-                })
-                .join("\n\n---\n\n")}
-`;
+                    ? `> **${status?.label ?? "미확정"}**\n\n`
+                    : ""}${content}`;
+        }).join("\n\n---\n\n")}`;
     };
 
     // Markdown 복사
@@ -149,30 +232,48 @@ ${stage.status !== "CONFIRMED"
         });
 
         const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
+        const link = window.document.createElement("a");
 
         link.href = url;
-        link.download = `${projectDetail.title}_최종기획서.md`;
+
+        const safeTitle = projectTitle.replace(/[\\/:*?"<>|]/g, "_");
+        link.download = `${safeTitle}_최종기획서.md`;
+
         link.click();
 
-        URL.revokeObjectURL(url);
+        setTimeout(() => {
+            URL.revokeObjectURL(url);
+        }, 1000);
     };
 
-    // 최종 기획서의 해당 항목으로 이동
-    const handleMoveToSection = (stageId) => {
-        document
-            .getElementById(`stage-${stageId}`)
-            ?.scrollIntoView({
-                behavior: "smooth",
-                block: "center",
-            });
-    };
+    if (isLoading) {
+        return (
+            <Container>
+                <DocumentPreview>
+                    최종 기획서를 불러오는 중입니다.
+                </DocumentPreview>
+            </Container>
+        );
+    }
+
+    if (error) {
+        return (
+            <Container>
+                <DocumentPreview>
+                    <p>{error}</p>
+                    <button onClick={() => navigate(`/projects/${id}`)}>
+                        워크스페이스로 돌아가기
+                    </button>
+                </DocumentPreview>
+            </Container>
+        );
+    }
 
     return (
         <Container>
             <DocumentPreview>
                 <DocumentHeader>
-                    <Title>{projectDetail.title}</Title>
+                    <Title>{projectTitle}</Title>
 
                     <DocumentMeta>
                         <MetaItem>
@@ -205,16 +306,13 @@ ${stage.status !== "CONFIRMED"
                 <DocumentBody>
                     {stages.map((stage, index) => {
                         const status =
-                            statusInfo[stage.status] ?? {
-                                label: "미확정",
-                                className: "unfilled",
-                            };
+                            statusInfo[stage.status] ?? statusInfo.NOT_STARTED;
 
                         const content = formatContent(stage.content);
 
                         return (
                             <Section
-                                key={stage.id}
+                                key={stage.category}
                                 id={`stage-${stage.id}`}
                             >
                                 <SectionHeader>
@@ -306,7 +404,7 @@ ${stage.status !== "CONFIRMED"
                                     statusInfo.NOT_STARTED;
 
                                 return (
-                                    <IssueItem key={stage.id}>
+                                    <IssueItem key={stage.category}>
                                         <IssueItemHeader>
                                             <IssueBadge
                                                 $status={status.className}
@@ -319,7 +417,9 @@ ${stage.status !== "CONFIRMED"
                                             </IssueItemTitle>
 
                                             <MoveButton
-                                                onClick={() => navigate(`/projects/${id}`)}
+                                                onClick={() =>
+                                                    navigate(`/projects/${id}`)
+                                                }
                                             >
                                                 보완하기 →
                                             </MoveButton>

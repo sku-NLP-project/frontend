@@ -1,10 +1,14 @@
 import logo from '../../assets/images/logo.svg';
 import styled from "styled-components";
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
+import { createProject } from "../../api/projects";
 
 export default function NewChat() {
     const [idea, setIdea] = useState('');
+    const [isLoading, setIsLoading] = useState(false);
+
+    const navigate = useNavigate();
 
     // 예시 아이디어 선택
     const handleSuggestionClick = (suggestion) => {
@@ -12,11 +16,28 @@ export default function NewChat() {
     };
 
     // 기획 시작
-    const handleStart = () => {
-        if (!idea.trim()) return;
+    const handleStart = async () => {
+        if (!idea.trim() || isLoading) return;
 
-        console.log("입력한 아이디어:", idea);
-        // 추후 프로젝트 생성 및 채팅 페이지 이동 로직 추가
+        try {
+            setIsLoading(true);
+
+            // 프로젝트 생성 API 호출
+            const project = await createProject(idea.trim());
+
+            // 생성된 프로젝트 ID로 채팅 페이지 이동
+            navigate(`/projects/${project.id}`, {
+                state: {
+                    initialIdea: project.initialIdea,
+                },
+            });
+
+        } catch (error) {
+            console.error("프로젝트 생성 오류:", error);
+            alert("프로젝트 생성에 실패했습니다. 다시 시도해 주세요.");
+        } finally {
+            setIsLoading(false);
+        }
     };
 
     return (
@@ -44,10 +65,10 @@ export default function NewChat() {
                         </CharacterLimit>
 
                         <StartButton
-                            disabled={!idea.trim()}
+                            disabled={!idea.trim() || isLoading}
                             onClick={handleStart}
                         >
-                            기획 시작
+                            {isLoading ? "프로젝트 생성 중..." : "기획 시작"}
                         </StartButton>
                     </InputFooter>
                 </InputContainer>
