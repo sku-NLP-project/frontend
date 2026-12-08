@@ -1,4 +1,4 @@
-import styled from "styled-components";
+import styled, { keyframes } from "styled-components";
 import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import aiProfile from "../../assets/images/aiProfile.svg";
@@ -86,6 +86,9 @@ export default function Chat() {
 
     const [isSending, setIsSending] = useState(false);
     const [sendError, setSendError] = useState("");
+
+    // 확정 요청 중인 항목 category (AI 검토 응답 전까지 '확정 중' 표시, 상태는 바꾸지 않음)
+    const [confirmingCategory, setConfirmingCategory] = useState(null);
 
     // '이 문제부터 다루기'로 채운 Critic 이슈 id (전송할 때 issueId 로 함께 보냄)
     const [pendingIssueId, setPendingIssueId] = useState(null);
@@ -284,6 +287,8 @@ export default function Chat() {
         // 저장은 confirm: false, 저장 후 확정은 confirm: true
         const shouldConfirm = status === "CONFIRMED";
 
+        if (shouldConfirm) setConfirmingCategory(stage.category);
+
         try {
             const result = await updateProjectItem(
                 id,
@@ -303,11 +308,14 @@ export default function Chat() {
         } catch (error) {
             console.error("기획 항목 수정 실패:", error);
             alert(error.message || "기획 항목 수정에 실패했습니다.");
+        } finally {
+            setConfirmingCategory(null);
         }
     };
 
 
-    const isAiWorking = isAnalyzing || isSending || !!projectDetail?.aiBusy;
+    const isAiWorking =
+        isAnalyzing || isSending || !!confirmingCategory || !!projectDetail?.aiBusy;
 
     // 서버가 돌려준 { project, messages, justCompleted } 를 화면에 반영
     // (메시지 전송 외에 제안 확정·항목 수정 같은 액션 API 도 같은 모양이라 재사용 가능)
@@ -419,7 +427,7 @@ export default function Chat() {
 
     const handleConfirm = async (stageId) => {
         const stage = stages.find((item) => item.id === stageId);
-        if (!stage) return;
+        if (!stage || isAiWorking) return;
 
         const suggestion = getSuggestion(stage);
         const content = stage.draftContent ?? suggestion?.content ?? stage.content;
@@ -428,6 +436,8 @@ export default function Chat() {
             alert("내용을 입력한 뒤 확정할 수 있습니다.");
             return;
         }
+
+        setConfirmingCategory(stage.category);
 
         try {
             const result = await updateProjectItem(
@@ -443,16 +453,24 @@ export default function Chat() {
         } catch (error) {
             console.error("기획 항목 확정 실패:", error);
             alert(error.message || "기획 항목 확정에 실패했습니다.");
+        } finally {
+            setConfirmingCategory(null);
         }
     };
 
-    const handleAcceptSuggestion = async (suggestionId) => {
+    const handleAcceptSuggestion = async (suggestionId, category) => {
+        if (isAiWorking) return;
+
+        setConfirmingCategory(category);
+
         try {
             const result = await acceptSuggestion(id, suggestionId);
             applyActionResult(result);
         } catch (error) {
             console.error("AI 제안 확정 실패:", error);
             alert(error.message || "AI 제안 확정에 실패했습니다.");
+        } finally {
+            setConfirmingCategory(null);
         }
     };
 
@@ -535,6 +553,7 @@ export default function Chat() {
 
         const isConfirmed = stage?.status === "CONFIRMED";
         const isHeld = heldMsgIds.includes(msg.id);
+        const isConfirming = !!stage && stage.category === confirmingCategory;
 
         const isLatestSuggestion =
             !suggestion?.id || stage?.aiSuggestion?.id === suggestion.id;
@@ -564,7 +583,9 @@ export default function Chat() {
                     ) : (
                         <>
                             <SuggestionNotice>
-                                확정 전까지 기획서에는 '검토 필요'로 표시됩니다.
+                                {isConfirming
+                                    ? "확정 요청을 처리하고 있습니다. AI 검토가 끝나면 기획서에 '확정'으로 반영됩니다."
+                                    : "확정 전까지 기획서에는 '검토 필요'로 표시됩니다."}
                             </SuggestionNotice>
 
                             {isHeld && (
@@ -577,15 +598,19 @@ export default function Chat() {
                                 <ActionButtons>
                                     <ConfirmButton
                                         type="button"
+                                        disabled={isAiWorking}
+                                        $loading={isConfirming}
                                         onClick={() =>
-                                            handleAcceptSuggestion(suggestion.id)
+                                            handleAcceptSuggestion(suggestion.id, stage.category)
                                         }
                                     >
-                                        확정
+                                        {isConfirming && <Spinner />}
+                                        {isConfirming ? "확정 중…" : "확정"}
                                     </ConfirmButton>
 
                                     <EditButton
                                         type="button"
+                                        disabled={isAiWorking}
                                         onClick={() => handleEdit(stage.id)}
                                     >
                                         수정
@@ -593,6 +618,7 @@ export default function Chat() {
 
                                     <HoldButton
                                         type="button"
+                                        disabled={isAiWorking}
                                         onClick={async () => {
                                             await handleDeferSuggestion(suggestion.id);
                                             setHeldMsgIds((prev) =>
@@ -862,6 +888,39 @@ export default function Chat() {
                         </AIMessageWrapper>
                     )}
 
+                    {confirmingCategory && (
+                        <AIMessageWrapper>
+                            <AIProfileImage src={aiProfile} alt="AI 프로필" />
+
+                            <MessageBubble $isUser={false}>
+                                <ReviewingTitle>AI 검토 · Critic</ReviewingTitle>
+
+                                <MessageText>
+                                    확정한 내용을 다른 항목과 함께 검토하고 있습니다. 잠시만 기다려 주세요.
+                                </MessageText>
+
+                                <ReviewingSteps>
+                                    <ReviewingStep $state="done">
+                                        <StepIcon $state="done">✓</StepIcon>
+                                        확정 요청 접수
+                                    </ReviewingStep>
+                                    <ReviewingStep $state="active">
+                                        <StepIcon $state="active">●</StepIcon>
+                                        관련 항목 모순·누락 검토
+                                    </ReviewingStep>
+                                    <ReviewingStep $state="todo">
+                                        <StepIcon $state="todo">○</StepIcon>
+                                        기획서 반영
+                                    </ReviewingStep>
+                                </ReviewingSteps>
+
+                                <SkeletonLine $width="100%" />
+                                <SkeletonLine $width="80%" />
+                                <SkeletonLine $width="55%" />
+                            </MessageBubble>
+                        </AIMessageWrapper>
+                    )}
+
                     <div ref={bottomRef} />
 
                     {sendError && <InputError>{sendError}</InputError>}
@@ -879,9 +938,11 @@ export default function Chat() {
                         onKeyDown={handleKeyDown}
                         disabled={isAiWorking}
                         placeholder={
-                            isAiWorking
-                                ? "AI 응답을 기다리는 중입니다"
-                                : "답변을 입력하세요 (Shift+Enter 줄바꿈)"
+                            confirmingCategory
+                                ? "AI 검토가 끝나면 입력할 수 있습니다"
+                                : isAiWorking
+                                    ? "AI 응답을 기다리는 중입니다"
+                                    : "답변을 입력하세요 (Shift+Enter 줄바꿈)"
                         }
                     />
 
@@ -928,11 +989,12 @@ export default function Chat() {
                     {stages.map((stage) => {
                         const isSelected = selectedStageId === stage.id;
                         const suggestion = getSuggestion(stage);
+                        const isConfirming = stage.category === confirmingCategory;
 
                         return (
                             <StageCard
                                 key={stage.id}
-                                $selected={isSelected}
+                                $selected={isSelected || isConfirming}
                                 onClick={() => setSelectedStageId(stage.id)}
                             >
                                 <StageCardHeader>
@@ -940,13 +1002,20 @@ export default function Chat() {
                                         <StageTitle>{stage.title}</StageTitle>
                                     </StageTitleArea>
 
-                                    <StageStatus $status={stage.status}>
-                                        {stage.status === "CONFIRMED"
-                                            ? "확정"
-                                            : stage.status === "NEEDS_REVIEW"
-                                                ? "검토 필요"
-                                                : "미작성"}
-                                    </StageStatus>
+                                    {isConfirming ? (
+                                        <ConfirmingStatus>
+                                            <Spinner />
+                                            확정 중
+                                        </ConfirmingStatus>
+                                    ) : (
+                                        <StageStatus $status={stage.status}>
+                                            {stage.status === "CONFIRMED"
+                                                ? "확정"
+                                                : stage.status === "NEEDS_REVIEW"
+                                                    ? "검토 필요"
+                                                    : "미작성"}
+                                        </StageStatus>
+                                    )}
                                 </StageCardHeader>
 
                                 <StageContent>
@@ -990,14 +1059,18 @@ export default function Chat() {
                                                 {(suggestion || stage.draftContent) && (
                                                     <ConfirmButton
                                                         type="button"
+                                                        disabled={isAiWorking}
+                                                        $loading={isConfirming}
                                                         onClick={() => handleConfirm(stage.id)}
                                                     >
-                                                        확정
+                                                        {isConfirming && <Spinner />}
+                                                        {isConfirming ? "확정 중…" : "확정"}
                                                     </ConfirmButton>
                                                 )}
 
                                                 <EditButton
                                                     type="button"
+                                                    disabled={isAiWorking}
                                                     onClick={() => handleEdit(stage.id)}
                                                 >
                                                     수정
@@ -1005,6 +1078,7 @@ export default function Chat() {
 
                                                 <HoldButton
                                                     type="button"
+                                                    disabled={isAiWorking}
                                                     onClick={handleHold}
                                                 >
                                                     보류
@@ -1668,7 +1742,8 @@ const ActionButtons = styled.div`
 const ConfirmButton = styled.button`
     display: flex;
     padding: 3px 10px;
-    align-items: flex-start;
+    align-items: center;
+    gap: 4px;
     border: none;
     border-radius: 6px;
     background: #4F46E5;
@@ -1682,8 +1757,13 @@ const ConfirmButton = styled.button`
 
     cursor: pointer;
 
-    &:hover {
+    &:hover:not(:disabled) {
         background: #4338CA;
+    }
+
+    &:disabled {
+        opacity: ${({ $loading }) => ($loading ? 1 : 0.4)};
+        cursor: ${({ $loading }) => ($loading ? "progress" : "not-allowed")};
     }
 `;
 
@@ -1704,8 +1784,13 @@ const EditButton = styled.button`
 
     cursor: pointer;
 
-    &:hover {
+    &:hover:not(:disabled) {
         background: #F9FAFB;
+    }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
     }
 `;
 
@@ -1726,9 +1811,98 @@ const HoldButton = styled.button`
 
     cursor: pointer;
 
-    &:hover {
+    &:hover:not(:disabled) {
         background: #F3F4F6;
     }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+`;
+
+/* ───────── 확정 중 로딩 ───────── */
+
+const spin = keyframes`
+    to {
+        transform: rotate(360deg);
+    }
+`;
+
+const pulse = keyframes`
+    0%, 100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.5;
+    }
+`;
+
+const Spinner = styled.span`
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    border: 1.5px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: ${spin} 0.8s linear infinite;
+`;
+
+const ConfirmingStatus = styled.span`
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 7px;
+    border-radius: 999px;
+    background: #EEF2FF;
+    color: #4F46E5;
+    font-size: 10px;
+    font-weight: 500;
+`;
+
+const ReviewingTitle = styled.span`
+    color: #4F46E5;
+    font-family: "Noto Sans KR", sans-serif;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 150%;
+`;
+
+const ReviewingSteps = styled.div`
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+`;
+
+const ReviewingStep = styled.span`
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: ${({ $state }) =>
+        $state === "active" ? "#111827" : $state === "done" ? "#374151" : "#9CA3AF"};
+    font-family: "Noto Sans KR", sans-serif;
+    font-size: 13px;
+    font-weight: ${({ $state }) => ($state === "active" ? 500 : 400)};
+    line-height: 150%;
+`;
+
+const StepIcon = styled.span`
+    width: 12px;
+    color: ${({ $state }) =>
+        $state === "active" ? "#4F46E5" : $state === "done" ? "#166534" : "#9CA3AF"};
+    font-size: 12px;
+    text-align: center;
+`;
+
+const SkeletonLine = styled.div`
+    width: ${({ $width }) => $width};
+    height: 8px;
+    border-radius: 4px;
+    background: #E5E7EB;
+    animation: ${pulse} 1.4s ease-in-out infinite;
 `;
 
 /* ───────── 채팅 안 AI 제안 카드 ───────── */
