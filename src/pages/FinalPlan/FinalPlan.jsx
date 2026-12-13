@@ -3,6 +3,7 @@ import styled from "styled-components";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { getProjectDocument } from "../../api/projects";
+import html2pdf from "html2pdf.js";
 
 const statusInfo = {
     CONFIRMED: {
@@ -168,6 +169,11 @@ export default function FinalPlan() {
         (stage) => stage.status !== "CONFIRMED"
     );
 
+    // 10개 항목이 모두 확정되었는지 확인
+    const isAllConfirmed =
+        stages.length === defaultStages.length &&
+        stages.every((stage) => stage.status === "CONFIRMED");
+
     const reviewCount = stages.filter(
         (stage) => stage.status === "NEEDS_REVIEW"
     ).length;
@@ -246,6 +252,45 @@ ${stage.status !== "CONFIRMED"
         }, 1000);
     };
 
+    const handleDownloadPDF = async () => {
+        if (!isAllConfirmed) {
+            alert("모든 기획 항목을 확정한 후 PDF를 다운로드할 수 있습니다.");
+            return;
+        }
+
+        const element = document.getElementById("final-plan");
+
+        if (!element) {
+            alert("PDF로 변환할 기획서를 찾을 수 없습니다.");
+            return;
+        }
+
+        try {
+            const safeTitle = projectTitle.replace(/[\\/:*?"<>|]/g, "_");
+
+            await html2pdf()
+                .set({
+                    margin: 10,
+                    filename: `${safeTitle}_최종기획서.pdf`,
+                    image: { type: "jpeg", quality: 0.98 },
+                    html2canvas: {
+                        scale: 2,
+                        useCORS: true,
+                    },
+                    jsPDF: {
+                        unit: "mm",
+                        format: "a4",
+                        orientation: "portrait",
+                    },
+                })
+                .from(element)
+                .save();
+        } catch (error) {
+            console.error("PDF 생성 실패:", error);
+            alert("PDF 생성에 실패했습니다.");
+        }
+    };
+
     if (isLoading) {
         return (
             <Container>
@@ -271,7 +316,7 @@ ${stage.status !== "CONFIRMED"
 
     return (
         <Container>
-            <DocumentPreview>
+            <DocumentPreview id="final-plan">
                 <DocumentHeader>
                     <Title>{projectTitle}</Title>
 
@@ -281,18 +326,18 @@ ${stage.status !== "CONFIRMED"
                             <MetaValue>{generatedDate}</MetaValue>
                         </MetaItem>
 
-                        <MetaDivider />
+                        <MetaDivider data-html2canvas-ignore="true" />
 
-                        <MetaItem>
+                        <MetaItem data-html2canvas-ignore="true">
                             <MetaLabel>확정</MetaLabel>
                             <MetaValue $color="#16A34A">
                                 {confirmedCount}개
                             </MetaValue>
                         </MetaItem>
 
-                        <MetaDivider />
+                        <MetaDivider data-html2canvas-ignore="true" />
 
-                        <MetaItem>
+                        <MetaItem data-html2canvas-ignore="true">
                             <MetaLabel>미확정</MetaLabel>
                             <MetaValue $color="#D97706">
                                 {unconfirmedStages.length}개
@@ -367,9 +412,17 @@ ${stage.status !== "CONFIRMED"
                         .md 파일 다운로드
                     </ExportButton>
 
-                    <DisabledExportButton disabled>
-                        PDF 내보내기 &#40;준비 중&#41;
-                    </DisabledExportButton>
+                    <ExportButton
+                        onClick={handleDownloadPDF}
+                        disabled={!isAllConfirmed}
+                        title={
+                            isAllConfirmed
+                                ? "최종 기획서 PDF 다운로드"
+                                : "모든 기획 항목을 확정해야 다운로드할 수 있습니다."
+                        }
+                    >
+                        PDF 내보내기
+                    </ExportButton>
                 </PanelSection>
 
                 <PanelSection>
@@ -725,31 +778,20 @@ const ExportButton = styled.button`
     line-height: 150%;
     cursor: pointer;
 
+    &:disabled {
+        background: #E5E7EB;
+        color: #9CA3AF;
+        border-color: #E5E7EB;
+        cursor: not-allowed;
+        opacity: 0.7;
+    }
+
     &:hover {
         background: ${({ $primary }) =>
         $primary ? "#4338CA" : "#F9FAFB"};
     }
 `;
 
-const DisabledExportButton = styled.div`
-    display: flex;
-    width: 100%;
-    padding: 8px 16px;
-    box-sizing: border-box;
-    justify-content: center;
-    align-items: center;
-    align-self: stretch;
-    border-radius: 8px;
-    border: 1px solid #D1D5DB;
-    opacity: 0.4;
-    background: #FFFFFF;
-    color: #111827;
-    font-family: "Noto Sans KR", sans-serif;
-    font-size: 14px;
-    font-style: normal;
-    font-weight: 500;
-    line-height: 150%;
-`;
 
 const ComingSoon = styled.span`
     padding: 3px 6px;
@@ -892,6 +934,8 @@ const MoveButton = styled.button`
 
 const CompleteMessage = styled.div`
     display: flex;
+    width: 100%;
+    box-sizing: border-box;
     padding: 14px 12px;
     align-items: center;
     gap: 8px;
